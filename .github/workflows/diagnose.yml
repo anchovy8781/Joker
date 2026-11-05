@@ -5,6 +5,7 @@ on:
 jobs:
   probe:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Probe public endpoints
         run: |
@@ -13,7 +14,7 @@ jobs:
             for p in /healthz /api/ping /api/market/hours /api/assets /api/system/status; do
               out=$(curl -sS -m 60 -o /tmp/body -w "%{http_code} %{time_total}s" "$BASE$p" 2>&1) || true
               echo "[$i] $p -> $out"
-              head -c 600 /tmp/body 2>/dev/null; echo
+              head -c 600 /tmp/body 2>/dev/null || true; echo; rm -f /tmp/body
             done
             sleep 20
           done

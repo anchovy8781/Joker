@@ -3,8 +3,18 @@
 # container exits and Render restarts it.
 set -euo pipefail
 cd /app/backend
-python -m alembic upgrade head
-python -m app.cli bootstrap   # first admin / demo stocks from env (Render free has no shell)
+# Database setup must never keep the public port closed: if the database is unreachable (for
+# example a free Supabase project paused after a week without activity), a hung migration
+# would leave visitors on an endless loading screen. Try briefly, then start the servers
+# anyway and keep retrying in the background; the app answers with an error meanwhile.
+db_setup() {
+  timeout 90 python -m alembic upgrade head &&
+    timeout 90 python -m app.cli bootstrap   # first admin / demo stocks from env (Render free has no shell)
+}
+if ! db_setup; then
+  echo "database setup failed; starting anyway and retrying in the background" >&2
+  (for i in $(seq 1 60); do sleep 30; db_setup && { echo "database setup done (retry $i)" >&2; break; }; done) &
+fi
 
 # Keep-alive longer than the proxy in front of each server: when a server closes an idle
 # connection the proxy is about to reuse, the request fails with a 502.
