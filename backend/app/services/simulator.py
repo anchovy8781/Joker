@@ -21,6 +21,7 @@ _stop = threading.Event()
 
 
 _last_persona_round = 0.0
+_last_retention = time.monotonic()  # first pass a while after start (startup runs its own rescue)
 
 # Live numbers for the status page: is the simulator running here, how long ticks take and
 # how many bot orders went through in the last minute.
@@ -40,7 +41,7 @@ def snapshot() -> dict:
 def _round() -> None:
     """Every few seconds: the price heartbeat. Every bot_persona_interval_seconds: a full
     round where the big personas (whales, value investors, momentum...) make decisions."""
-    global _last_persona_round
+    global _last_persona_round, _last_retention
     from app import fastpath
     from app.services import bots, runtime_settings
 
@@ -52,6 +53,11 @@ def _round() -> None:
         from app.services import krx
 
         krx.settle_due(db, utcnow())  # VI call auctions end on time even with the bots off
+        if time.monotonic() - _last_retention >= 900:  # keep the free database small (retention.py)
+            _last_retention = time.monotonic()
+            from app.services import retention
+
+            retention.run(db, budget_seconds=8.0)
         if not get_settings().bots_enabled:  # switched off by an administrator
             return
         if time.monotonic() - _last_persona_round >= get_settings().bot_persona_interval_seconds:

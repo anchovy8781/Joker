@@ -51,12 +51,13 @@ def reconcile(db: Session) -> ReconciliationRun:
             mismatches.append({"check": "share_conservation", "asset_id": aid,
                                "outstanding": outstanding, "held": int(held)})
 
-    # 5) each non-system position == net executed quantity
+    # 5) each player's position == net executed quantity (bots' and the market maker's old
+    #    heartbeat trades are archived, see services/retention.py; share conservation covers them)
     for uid, aid, qty, net in db.execute(text(
         "SELECT p.user_id, p.asset_id, p.quantity, "
         "COALESCE((SELECT SUM(quantity) FROM trades t WHERE t.buyer_id = p.user_id AND t.asset_id = p.asset_id), 0) - "
         "COALESCE((SELECT SUM(quantity) FROM trades t WHERE t.seller_id = p.user_id AND t.asset_id = p.asset_id), 0) "
-        "FROM positions p JOIN users u ON u.id = p.user_id WHERE u.role <> 'system'"
+        "FROM positions p JOIN users u ON u.id = p.user_id WHERE u.role NOT IN ('system', 'bot')"
     )).all():
         if qty != net:
             mismatches.append({"check": "position_vs_trades", "user_id": uid, "asset_id": aid,

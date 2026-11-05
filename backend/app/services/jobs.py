@@ -117,6 +117,7 @@ def schedule_periodic(db: Session, now: datetime | None = None) -> list[int]:
          f"{now.minute // max(1, get_settings().live_stats_interval_minutes)}", now),
         ("activate_reservations", {}, f"activate:{now.strftime('%Y-%m-%dT%H:%M')}", now),
         ("auto_orders", {}, f"auto:{now.strftime('%Y-%m-%dT%H:%M')}", now),
+        ("retention", {}, f"retention:{now.strftime('%Y-%m-%dT%H')}", now),
     ]
     for job_type, payload, key, run_at in plan:
         jid = enqueue(db, job_type, payload, dedup_key=key, run_at=run_at)

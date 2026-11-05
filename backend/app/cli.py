@@ -8,6 +8,7 @@
   bootstrap                       create the first admin from YEX_BOOTSTRAP_ADMIN_* env (no-shell hosting)
   run <job>                       run one job now: collect_data | price_update | reconcile | risk_scan | mm_requote
   reconcile                       print a reconciliation report
+  maintenance                     archive old bot trades and reclaim database space
 """
 
 import getpass
@@ -193,6 +194,11 @@ def main(argv: list[str]) -> None:
         bootstrap()
     elif cmd == "run" and len(args) == 1:
         run_job(args[0])
+    elif cmd == "maintenance":  # archive old heartbeat trades and give the space back (startup)
+        from app.db import get_engine
+        from app.services import retention
+
+        print("maintenance:", retention.rescue(get_engine()))
     elif cmd == "reconcile":
         run_job("reconcile")
     else:

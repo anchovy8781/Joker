@@ -422,7 +422,7 @@ function Jobs() {
     <div className="space-y-4">
       <Card title="작업 수동 실행" right={msg && <span className="text-xs">{msg}</span>}>
         <div className="flex flex-wrap gap-2">
-          {["collect_data", "price_update", "reconcile", "risk_scan", "mm_requote"].map((j) => (
+          {["collect_data", "price_update", "reconcile", "risk_scan", "mm_requote", "retention"].map((j) => (
             <button key={j} className="btn-ghost" onClick={() => run(`/api/admin/jobs/${j}/run`, undefined, jobs.reload)}>{j}</button>
           ))}
         </div>

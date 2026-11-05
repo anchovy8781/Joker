@@ -11,9 +11,13 @@ db_setup() {
   timeout 90 python -m alembic upgrade head &&
     timeout 90 python -m app.cli bootstrap   # first admin / demo stocks from env (Render free has no shell)
 }
-if ! db_setup; then
+# Then archive old bot trades and give the space back (the free database holds 500 MB).
+maintenance() { timeout 1500 python -m app.cli maintenance || echo "maintenance did not finish" >&2; }
+if db_setup; then
+  maintenance &
+else
   echo "database setup failed; starting anyway and retrying in the background" >&2
-  (for i in $(seq 1 60); do sleep 30; db_setup && { echo "database setup done (retry $i)" >&2; break; }; done) &
+  (for i in $(seq 1 60); do sleep 30; db_setup && { echo "database setup done (retry $i)" >&2; maintenance; break; }; done) &
 fi
 
 # Keep-alive longer than the proxy in front of each server: when a server closes an idle

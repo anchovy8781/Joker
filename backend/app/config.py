@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     vi_static_bps: int = 1000  # 정적 VI: ±10% from today's reference (or the last VI price)
     vi_dynamic_bps: int = 300  # 동적 VI: ±3% from about a minute earlier
     vi_seconds: int = 120
+    # Retention (services/retention.py): the free database holds 500 MB
+    trade_retention_hours: int = 24  # bot-vs-bot trades older than this are archived
+    bar_1m_retention_days: int = 7
     low_liquidity_daily_trades: int = 5
 
     # Market maker (IPO inventory provider). It only trades with its own inventory and cash.

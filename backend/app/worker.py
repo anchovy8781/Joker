@@ -92,6 +92,13 @@ def _activate(db, payload):
     return {"market_open": True, "activated": activated}
 
 
+@jobs.handler("retention")
+def _retention(db, payload):
+    from app.services import retention
+
+    return retention.run(db)
+
+
 @jobs.handler("auto_orders")
 def _auto(db, payload):
     return auto_orders.evaluate(db)

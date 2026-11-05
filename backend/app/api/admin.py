@@ -273,7 +273,7 @@ def list_jobs(admin: User = Depends(require_admin), db: Session = Depends(get_db
 
 
 @router.post("/jobs/{job_type}/run", status_code=202)
-def run_job(job_type: Literal["collect_data", "price_update", "reconcile", "risk_scan", "mm_requote"],
+def run_job(job_type: Literal["collect_data", "price_update", "reconcile", "risk_scan", "mm_requote", "retention"],
             request: Request, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     payload = {"effective_date": utcnow().date().isoformat()} if job_type == "price_update" else {}
     # price_update keeps its per-day dedup key, so a manual trigger can never double-apply prices.

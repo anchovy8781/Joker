@@ -225,7 +225,12 @@ def flows(asset_id: int, days: int = Query(default=5, ge=1, le=20), db: Session 
         "       sum(CASE WHEN t.buyer_id = u.id THEN t.quantity ELSE -t.quantity END) AS q, "
         "       sum(CASE WHEN t.buyer_id = u.id THEN t.quantity ELSE -t.quantity END * t.execution_price) AS v "
         "FROM trades t JOIN users u ON u.id IN (t.buyer_id, t.seller_id) "
-        "WHERE t.asset_id = :a AND t.executed_at >= :s GROUP BY 1, 2, 3"), {"a": a.id, "s": since}).all()
+        "WHERE t.asset_id = :a AND t.executed_at >= :s GROUP BY 1, 2, 3 "
+        # bot-vs-bot trades older than a day live on as daily totals (services/retention.py)
+        "UNION ALL SELECT x.day, u.normalized_username, u.role, sum(x.buy_qty - x.sell_qty), "
+        "       sum(x.buy_value - x.sell_value) FROM trade_archive_daily x JOIN users u ON u.id = x.user_id "
+        "WHERE x.asset_id = :a AND x.day >= (:s AT TIME ZONE 'Asia/Seoul')::date GROUP BY 1, 2, 3"),
+        {"a": a.id, "s": since}).all()
     order = ["개인", "외국인", "기관", "세력"]
     by_day: dict = {}
     for d, name, role, q, v in rows:
