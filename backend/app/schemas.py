@@ -53,6 +53,7 @@ class ChannelOut(Out):
     last_data_update_at: datetime | None
     data_quality_status: str
     hidden_subscriber_count: bool
+    content_mix: dict | None = None  # 쇼츠 / 롱폼 among recent uploads
 
 
 class FreshnessOut(BaseModel):

@@ -10,6 +10,7 @@ The two never mix: a channel's data_source decides which provider may write its 
 
 import hashlib
 import math
+import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
@@ -51,6 +52,33 @@ class Engagement:
     views: int
     likes: int | None  # None when every recent video hides its like count
     comments: int | None
+    # 쇼츠 (at most SHORTS_MAX_SECONDS long) vs 롱폼 among the same uploads
+    shorts: int = 0
+    longs: int = 0
+    short_views: int = 0
+    long_views: int = 0
+    latest_kind: str | None = None  # "short" | "long": the newest upload
+
+    def mix(self) -> dict | None:
+        if not self.shorts and not self.longs:
+            return None
+        views = self.short_views + self.long_views
+        return {"shorts": self.shorts, "longs": self.longs, "short_views": self.short_views,
+                "long_views": self.long_views, "latest": self.latest_kind,
+                "long_view_share": round(self.long_views / views, 4) if views else None}
+
+
+SHORTS_MAX_SECONDS = 180  # YouTube Shorts can be up to 3 minutes long
+_DURATION = re.compile(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?")
+
+
+def duration_seconds(iso: str | None) -> int | None:
+    """ISO 8601 video duration ('PT1M5S') → seconds."""
+    m = _DURATION.fullmatch(iso or "")
+    if not m or not iso or iso == "P":
+        return None
+    d, h, mi, s = (int(x or 0) for x in m.groups())
+    return ((d * 24 + h) * 60 + mi) * 60 + s
 
 
 @dataclass
@@ -131,6 +159,7 @@ class YouTubeDataAPIProvider:
         """Likes/views/comments of each channel's latest uploads.
         Cost: 1 unit per channel (playlistItems) + 1 unit per 50 videos (videos.list)."""
         video_owner: dict[str, str] = {}
+        newest: dict[str, str] = {}  # channel -> its most recent upload (playlist order is newest first)
         for channel_id, playlist in playlists.items():
             data = self._get("playlistItems", {"part": "contentDetails", "playlistId": playlist,
                                                "maxResults": per_channel}, 1)
@@ -138,15 +167,25 @@ class YouTubeDataAPIProvider:
                 vid = (it.get("contentDetails") or {}).get("videoId")
                 if vid:
                     video_owner[vid] = channel_id
-        totals = {c: {"videos": 0, "views": 0, "likes": None, "comments": None} for c in playlists}
+                    newest.setdefault(channel_id, vid)
+        totals = {c: {"videos": 0, "views": 0, "likes": None, "comments": None, "shorts": 0, "longs": 0,
+                      "short_views": 0, "long_views": 0, "latest_kind": None} for c in playlists}
         ids = list(video_owner)
         for i in range(0, len(ids), 50):
-            data = self._get("videos", {"part": "statistics", "id": ",".join(ids[i:i + 50])}, 1)
+            data = self._get("videos", {"part": "statistics,contentDetails", "id": ",".join(ids[i:i + 50])}, 1)
             for v in data.get("items", []):
-                t = totals[video_owner[v["id"]]]
+                owner = video_owner[v["id"]]
+                t = totals[owner]
                 st = v.get("statistics", {})
                 t["videos"] += 1
                 t["views"] += int(st.get("viewCount", 0))
+                secs = duration_seconds((v.get("contentDetails") or {}).get("duration"))
+                if secs is not None:
+                    kind = "short" if secs <= SHORTS_MAX_SECONDS else "long"
+                    t[f"{kind}s"] += 1
+                    t[f"{kind}_views"] += int(st.get("viewCount", 0))
+                    if newest.get(owner) == v["id"]:
+                        t["latest_kind"] = kind
                 if "likeCount" in st:
                     t["likes"] = (t["likes"] or 0) + int(st["likeCount"])
                 if "commentCount" in st:
@@ -228,7 +267,11 @@ class DemoProvider:
         views = int(snap.subscriber_count * (0.15 + 0.25 * _unit(channel_id + ":reach")))
         rate = 0.015 + 0.045 * _unit(channel_id + ":likerate") + 0.006 * math.sin(t / 9)
         likes = int(views * max(0.005, rate))
-        return Engagement(videos=10, views=views, likes=likes, comments=int(likes * 0.08))
+        shorts = int(10 * _unit(channel_id + ":shorts"))  # demo channels: a fixed share of shorts
+        short_views = int(views * shorts / 10 * 1.6) if shorts < 10 else views
+        return Engagement(videos=10, views=views, likes=likes, comments=int(likes * 0.08), shorts=shorts,
+                          longs=10 - shorts, short_views=min(views, short_views), long_views=max(0, views - short_views),
+                          latest_kind="short" if _unit(f"{channel_id}:latest:{day.isoformat()}") * 10 < shorts else "long")
 
     def is_trending(self, channel_id: str, day: date) -> bool:
         return _unit(f"{channel_id}:trend:{day.isoformat()}") < 0.05

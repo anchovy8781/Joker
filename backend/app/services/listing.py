@@ -95,6 +95,9 @@ def store_engagement(db: Session, channel: Channel, eng, observed_at: datetime) 
     """Totals over recent uploads (likes may be hidden by the creator -> not stored)."""
     from sqlalchemy import text
 
+    mix = eng.mix() if hasattr(eng, "mix") else None
+    if mix is not None:
+        channel.content_mix = mix
     values = {"recent_view_count": eng.views}
     if eng.likes is not None:
         values["recent_like_count"] = eng.likes

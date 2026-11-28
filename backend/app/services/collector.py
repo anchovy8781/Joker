@@ -87,7 +87,14 @@ def detect_new_video(db: Session, channel: Channel, asset: MarketAsset, day: dat
     before = latest(ChannelMetric.observed_date < day)
     if today is None or before is None or today <= before:
         return False
-    until = now + timedelta(hours=get_settings().new_video_surcharge_hours)
+    # 롱폼 vs 쇼츠: a new long video is real news for the channel (a bigger, longer bump and the
+    # full surcharge window); a new short is routine (small bump, a third of the window).
+    kind = (channel.content_mix or {}).get("latest") or "long"
+    _add_event(db, asset.id, f"new_{kind}_video", 0.35 if kind == "long" else 0.1, channel.data_source, now,
+               3 if kind == "long" else 1, f"newvideo:{asset.id}:{day.isoformat()}:{today}",
+               {"video_count": today, "kind": kind})
+    hours = get_settings().new_video_surcharge_hours
+    until = now + timedelta(hours=hours if kind == "long" else max(1, hours // 3))
     if asset.new_video_until is not None and asset.new_video_until >= until:
         return False
     first_open = asset.new_video_until is None or asset.new_video_until <= now
@@ -96,8 +103,8 @@ def detect_new_video(db: Session, channel: Channel, asset: MarketAsset, day: dat
     write_audit(db, "asset.fee_surcharge_new_video", target_type="asset", target_id=asset.id,
                 metadata={"video_count_before": before, "video_count_now": today, "until": until.isoformat()})
     if first_open:
-        notify_holders(db, asset.id, "new_video", f"{asset.symbol} 신규 영상 업로드",
-                       f"신규 영상이 감지되어 {get_settings().new_video_surcharge_hours}시간 동안 할증 수수료가 "
+        notify_holders(db, asset.id, "new_video", f"{asset.symbol} 신규 {'롱폼 영상' if kind == 'long' else '쇼츠'} 업로드",
+                       f"신규 영상이 감지되어 {round((until - now).total_seconds() / 3600)}시간 동안 할증 수수료가 "
                        "적용됩니다 (손실 매도 시 매도 수수료 면제).", f"/assets/{asset.id}")
     return True
 

@@ -64,7 +64,10 @@ def compute(db: Session, asset: MarketAsset, mm_user_id: int, now: datetime | No
     vph_base = _baseline_per_hour(db, channel, "view_count", now)
     sph_base = _baseline_per_hour(db, channel, "subscriber_count", now)
     lv, ls = _log_ratio(vph, vph_base), _log_ratio(sph, sph_base)
-    yt_bps = _clamp(150 * lv, 250) if lv is not None else 0
+    from app.services.pricing import view_weight
+
+    # live view pace, weighted by how much of it is 롱폼 (쇼츠 views come cheap)
+    yt_bps = _clamp(150 * lv * view_weight((channel.content_mix or {}).get("long_view_share")), 250) if lv is not None else 0
     subs_bps = _clamp(80 * ls, 100) if ls is not None else 0
 
     since = now - timedelta(minutes=30)

@@ -200,11 +200,69 @@ def unique_symbol(db: Session, base: str, exclude_asset_id: int | None = None) -
         symbol = f"{base[:12 - len(str(n))]}{n}"
 
 
-def suggest_listing(db: Session, channel: Channel) -> dict:
+_UNITS = {"천": 1_000, "만": 10_000, "억": 100_000_000, "K": 1_000, "M": 1_000_000, "B": 1_000_000_000}
+
+
+def parse_count(text: str | None) -> int | None:
+    """'구독자 12.3만명', '1.2M subscribers', '1,234 subscribers' → a number (None if unreadable)."""
+    if not text:
+        return None
+    m = re.search(r"([0-9][0-9.,]*)\s*([천만억KMB])?", text.replace("\u00a0", " "))
+    if not m:
+        return None
+    try:
+        n = float(m.group(1).replace(",", ""))
+    except ValueError:
+        return None
+    return int(n * _UNITS.get(m.group(2) or "", 1))
+
+
+def prefetch(db: Session, channel: Channel, api: YouTubeDataAPIProvider | None) -> int | None:
+    """Right before listing: make sure the channel's real numbers are in, so its starting price
+    is based on them (it used to fall back to 10,000 when the 6-hourly collection had not run
+    yet, and the stock waited hours for data). Returns the subscriber count, if known."""
+    from app.security import utcnow
+    from app.services.listing import store_snapshot
+
+    if channel.data_source != "youtube_api":
+        return None
+    if api is not None:
+        try:
+            snap = api.fetch_channels([channel.youtube_channel_id]).snapshots.get(channel.youtube_channel_id)
+        except ProviderError:
+            snap = None
+        if snap is not None:
+            now = utcnow()
+            store_snapshot(db, channel, snap, now)
+            channel.title = snap.title or channel.title
+            channel.thumbnail_url = snap.thumbnail_url or channel.thumbnail_url
+            channel.handle = snap.handle or channel.handle
+            channel.uploads_playlist_id = snap.uploads_playlist_id or channel.uploads_playlist_id
+            channel.hidden_subscriber_count = snap.hidden_subscriber_count
+            channel.last_data_update_at = now
+            channel.data_quality_status = "low_confidence" if snap.hidden_subscriber_count else "ok"
+            db.flush()
+            return snap.subscriber_count
+    from app.config import get_settings
+
+    if get_settings().env == "test" and _TRANSPORT is None:
+        return None  # tests never reach the real YouTube
+    try:  # no API key / quota gone: the public channel page still shows the subscriber count
+        page = fetch_public_page(f"channel/{channel.youtube_channel_id}")
+    except AppError:
+        page = None
+    if page:
+        channel.title = channel.title if channel.title != channel.youtube_channel_id else (page["title"] or channel.title)
+        channel.thumbnail_url = channel.thumbnail_url or page["thumbnail_url"]
+        return parse_count(page["subscriber_text"])
+    return None
+
+
+def suggest_listing(db: Session, channel: Channel, subs_hint: int | None = None) -> dict:
     """Default listing terms so an administrator can approve with one tap."""
     subs = db.execute(select(ChannelMetric.metric_value).where(
         ChannelMetric.channel_id == channel.id, ChannelMetric.metric_type == "subscriber_count",
-    ).order_by(ChannelMetric.observed_at.desc()).limit(1)).scalar()
+    ).order_by(ChannelMetric.observed_at.desc()).limit(1)).scalar() or subs_hint
     price = _nice_price(subs / 100) if subs else 10_000
     symbol = unique_symbol(db, symbol_base(channel))
     return {"symbol": symbol, "initial_price": price, "shares_outstanding": 1_000_000,

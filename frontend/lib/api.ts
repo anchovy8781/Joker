@@ -112,6 +112,7 @@ export type Channel = {
   data_quality_status: string;
   last_data_update_at: string | null;
   hidden_subscriber_count: boolean;
+  content_mix?: { shorts: number; longs: number; short_views: number; long_views: number; latest: "short" | "long" | null; long_view_share: number | null } | null;
 };
 
 export type Asset = {

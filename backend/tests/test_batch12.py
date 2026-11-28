@@ -59,3 +59,34 @@ def test_paying_the_fee_instead_of_using_a_ticket(make_user, make_admin, db):
     assert r.status_code == 201, r.text
     assert u.get("/api/listing-requests/tickets").json() == {"tickets": 1}
     assert u.get("/api/listing-requests").json()[0]["fee_paid"] == get_settings().listing_fee
+
+
+def test_approval_prices_a_real_channel_from_its_fetched_numbers(make_user, make_admin, db, monkeypatch):
+    from app.api import admin as admin_api
+    from app.models import Channel, MarketAsset
+    from app.services import channel_lookup
+    from app.services.youtube import ChannelSnapshot, FetchResult
+
+    class FakeAPI:
+        def fetch_channels(self, ids):
+            return FetchResult({i: ChannelSnapshot(youtube_channel_id=i, title="Real Channel", thumbnail_url="https://yt3.ggpht.com/x",
+                                                   handle="@real", subscriber_count=3_456_000, view_count=9_000_000,
+                                                   video_count=321, source_timestamp=None,
+                                                   hidden_subscriber_count=False, uploads_playlist_id="UUr")
+                                for i in ids}, [])
+
+    admin, u = make_admin(), make_user()
+    r = u.post("/api/listing-requests", json={"channel": "UC" + "r" * 22, "use_ticket": False})
+    assert r.status_code == 201, r.text
+    cid = r.json()["id"]
+    monkeypatch.setattr(admin_api, "get_api_provider", lambda: FakeAPI())
+    r = admin.post(f"/api/admin/channels/{cid}/approve", json={"reason": "상장 승인"})
+    assert r.status_code == 201, r.text
+    assert r.json()["initial_price"] == 35_000  # 3,456,000 subscribers / 100, two significant digits
+    db.expire_all()
+    ch = db.get(Channel, cid)
+    assert ch.last_data_update_at is not None and ch.title == "Real Channel" and ch.data_quality_status == "ok"
+    assert db.get(MarketAsset, r.json()["asset_id"]).trading_status == "active"
+    assert channel_lookup.parse_count("구독자 12.3만명") == 123_000
+    assert channel_lookup.parse_count("1.2M subscribers") == 1_200_000
+    assert channel_lookup.parse_count("구독자 1,234명") == 1_234

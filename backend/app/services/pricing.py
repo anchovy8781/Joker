@@ -78,6 +78,13 @@ class Features:
     confidence: float
     like_rate: float | None = None  # likes / views over recent uploads, today
     like_rate_prev: float | None = None  # same, 7 days ago
+    long_share: float | None = None  # share of recent-upload views from 롱폼 (vs 쇼츠)
+
+
+def view_weight(long_share: float | None) -> float:
+    """How much a channel's view growth counts: 롱폼 views are worth more than 쇼츠 views
+    (a short is watched in seconds and racks up views cheaply). All-shorts 0.5 … all long 1.0."""
+    return 1.0 if long_share is None else 0.5 + 0.5 * max(0.0, min(1.0, long_share))
 
 
 def _series(db: Session, channel: Channel, metric_type: str, start: date) -> dict[date, int]:
@@ -142,6 +149,7 @@ def compute_features(db: Session, channel: Channel, as_of: date) -> Features:
         confidence=confidence,
         like_rate=like_rate(as_of),
         like_rate_prev=like_rate(as_of - timedelta(days=7)),
+        long_share=(channel.content_mix or {}).get("long_view_share"),
     )
 
 
@@ -153,7 +161,7 @@ def fundamental_return(f: Features, market_sub_median: float, market_view_median
     sub_score = (
         math.tanh((f.sub_g7 - market_sub_median) / SUB_SCALE) if f.sub_g7 is not None else 0.0
     )
-    view_score = math.tanh(((f.view_g7 or 0.0) - market_view_median) / VIEW_SCALE)
+    view_score = math.tanh(((f.view_g7 or 0.0) - market_view_median) / VIEW_SCALE) * view_weight(f.long_share)
     trend_score = 0.0
     if f.has_28d:
         parts = []
@@ -180,6 +188,7 @@ def fundamental_return(f: Features, market_sub_median: float, market_view_median
     return ret, {
         "sub_score": round(sub_score, 6),
         "view_score": round(view_score, 6),
+        "view_weight": round(view_weight(f.long_share), 4),
         "trend_score": round(trend_score, 6),
         "engagement_score": None if engagement_score is None else round(engagement_score, 6),
         "popularity_score": None if popularity_score is None else round(popularity_score, 6),

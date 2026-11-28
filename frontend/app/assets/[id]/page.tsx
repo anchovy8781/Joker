@@ -27,6 +27,8 @@ type Event = { id: number; event_type: string; event_score: number; source: stri
 
 const EVENT_LABEL: Record<string, string> = {
   trending: "인기 급상승 (YouTube 인기 차트)",
+  new_long_video: "새 롱폼 영상 업로드",
+  new_short_video: "새 쇼츠 업로드",
   growth_acceleration: "구독자 성장 가속",
   subscriber_loss: "구독자 감소",
   sustained_view_decline: "조회 수 증가세 지속 둔화",
@@ -182,6 +184,7 @@ export default function AssetPage() {
               <Metric label="거래량 (24h)" value={`${credits(a.volume_24h)}주`} />
               <Metric label="인기도" value={a.popularity_score ? `${a.popularity_score} / 50 ${popularityLabel(a.popularity_score)}` : "—"} />
             </div>
+            {a.channel.content_mix && <ContentMix mix={a.channel.content_mix} />}
             <Card title="투자자별 수급" right={<span className="text-xs text-muted">최근 5일</span>}>
               <InvestorFlow assetId={a.id} />
             </Card>
@@ -291,6 +294,37 @@ export default function AssetPage() {
         </div>
       )}
     </div>
+  );
+}
+
+/** 쇼츠 vs 롱폼 among the channel's recent uploads — long-form views move the price more. */
+function ContentMix({ mix }: { mix: NonNullable<Asset["channel"]["content_mix"]> }) {
+  const total = mix.shorts + mix.longs;
+  const longPct = total ? Math.round((mix.longs / total) * 100) : 0;
+  const avg = (v: number, n: number) => (n ? compact(Math.round(v / n)) : "—");
+  return (
+    <Card title="최근 영상 구성" right={<span className="text-xs text-muted">최근 업로드 {total}개</span>}>
+      <div className="flex h-3 overflow-hidden rounded-full bg-panel2" aria-label={`롱폼 ${longPct}%`}>
+        <div className="bg-blue-500" style={{ width: `${longPct}%` }} />
+        <div className="bg-pink-500" style={{ width: `${100 - longPct}%` }} />
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
+        <div className="rounded-xl bg-panel2 p-3">
+          <div className="text-xs text-muted"><span className="text-blue-400">●</span> 롱폼</div>
+          <div className="mt-1 font-bold">{mix.longs}개</div>
+          <div className="text-xs text-muted">평균 조회 {avg(mix.long_views, mix.longs)}</div>
+        </div>
+        <div className="rounded-xl bg-panel2 p-3">
+          <div className="text-xs text-muted"><span className="text-pink-400">●</span> 쇼츠</div>
+          <div className="mt-1 font-bold">{mix.shorts}개</div>
+          <div className="text-xs text-muted">평균 조회 {avg(mix.short_views, mix.shorts)}</div>
+        </div>
+      </div>
+      <p className="mt-3 text-xs text-muted">
+        {mix.latest && <>가장 최근 업로드: <b className="text-text">{mix.latest === "long" ? "롱폼" : "쇼츠"}</b> · </>}
+        롱폼 조회수가 쇼츠보다 주가에 크게 반영돼요. 새 롱폼 영상은 큰 호재, 새 쇼츠는 작은 호재로 계산돼요.
+      </p>
+    </Card>
   );
 }
 

@@ -173,6 +173,8 @@ class Channel(Base):
     requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
     request_note: Mapped[str | None] = mapped_column(String(500))
     listing_ticket_used: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    # recent uploads split into 쇼츠 / 롱폼 (counts, views, which kind was the latest upload)
+    content_mix: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = _now()
 
 

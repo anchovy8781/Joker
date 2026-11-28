@@ -162,7 +162,12 @@ def register_channel(body: ChannelRegisterIn, request: Request, admin: User = De
 
 def _approve_with_suggestion(s: Session, ch: Channel, admin: User, request: Request, reason: str,
                              celebrity: bool = False, symbol=None, price=None, shares=None):
-    sug = channel_lookup.suggest_listing(s, ch)
+    try:
+        with s.begin_nested():
+            subs = channel_lookup.prefetch(s, ch, get_api_provider())  # real numbers before pricing it
+    except Exception:  # never let a YouTube hiccup block the approval itself
+        subs = None
+    sug = channel_lookup.suggest_listing(s, ch, subs)
     a = listing.approve_listing(s, channel_id=ch.id, symbol=symbol or sug["symbol"],
                                 initial_price=price or sug["initial_price"],
                                 shares_outstanding=shares or sug["shares_outstanding"],
@@ -240,7 +245,13 @@ def listing_suggestion(channel_id: int, admin: User = Depends(require_admin), db
     ch = db.get(Channel, channel_id)
     if ch is None:
         raise AppError(404, "CHANNEL_NOT_FOUND", "Channel not found")
-    return channel_lookup.suggest_listing(db, ch)
+    try:
+        subs = channel_lookup.prefetch(db, ch, get_api_provider())
+        db.commit()
+    except Exception:
+        db.rollback()
+        subs = None
+    return channel_lookup.suggest_listing(db, ch, subs)
 
 
 @router.post("/channels/{channel_id}/approve", status_code=201)

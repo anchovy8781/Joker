@@ -128,6 +128,7 @@ def submit(db: Session, user: User, channel_ref: str, note: str | None,
                        {"listing_status": existing.listing_status})
     hit_rate_limit(f"listing_req:user:{user.id}", *get_settings().rl_listing_requests_per_user)
     title = title or value
+    fetched = None
     if api is not None:  # verify the channel exists and take its official title
         try:
             fetched = api.fetch_channels([value])
@@ -148,6 +149,16 @@ def submit(db: Session, user: User, channel_ref: str, note: str | None,
     kind, ref = channel_lookup.parse_channel_ref(channel_ref)
     if kind == "handle":
         ch.handle = ref
+    if api is not None and fetched is not None and value in fetched.snapshots:
+        # keep the numbers we just fetched: the approval prices the stock from them
+        from app.services.listing import store_snapshot
+
+        snap = fetched.snapshots[value]
+        store_snapshot(db, ch, snap, utcnow())
+        ch.thumbnail_url = snap.thumbnail_url or ch.thumbnail_url
+        ch.uploads_playlist_id = snap.uploads_playlist_id
+        ch.last_data_update_at = utcnow()
+        ch.data_quality_status = "low_confidence" if snap.hidden_subscriber_count else "ok"
     if ticket:
         acct = lock_account(db, user.id)
         if acct.listing_tickets <= 0:  # spent by a concurrent request
