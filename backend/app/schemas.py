@@ -262,6 +262,12 @@ class ChatIn(Strict):
 class ListingRequestIn(Strict):
     channel: str = Field(min_length=3, max_length=200)
     note: str | None = Field(default=None, max_length=500)
+    use_ticket: bool | None = None  # 상장요청권: None = use one if the account has any
+
+
+class ListingTicketsIn(Strict):
+    amount: int = Field(ge=-100, le=100)  # negative takes tickets back
+    reason: str = Field(default="관리자 지급", min_length=2, max_length=200)
 
 
 class MarkReadIn(Strict):

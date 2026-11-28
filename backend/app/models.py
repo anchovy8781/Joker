@@ -87,11 +87,13 @@ class Account(Base):
         CheckConstraint("cash_balance >= 0", name="ck_accounts_cash_nonneg"),
         CheckConstraint("reserved_cash >= 0", name="ck_accounts_reserved_nonneg"),
         CheckConstraint("reserved_cash <= cash_balance", name="ck_accounts_reserved_le_cash"),
+        CheckConstraint("listing_tickets >= 0", name="ck_accounts_tickets_nonneg"),
     )
 
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
     cash_balance: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     reserved_cash: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    listing_tickets: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")  # 상장요청권
     version: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     updated_at: Mapped[datetime] = _now()
 
@@ -170,6 +172,7 @@ class Channel(Base):
     uploads_playlist_id: Mapped[str | None] = mapped_column(String(64))
     requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
     request_note: Mapped[str | None] = mapped_column(String(500))
+    listing_ticket_used: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     created_at: Mapped[datetime] = _now()
 
 

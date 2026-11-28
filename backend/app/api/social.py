@@ -146,7 +146,8 @@ def claim_mission(code: str, request: Request, user: User = Depends(require_user
 @router.post("/listing-requests", status_code=201)
 def request_listing(body: ListingRequestIn, request: Request, user: User = Depends(require_user),
                     db: Session = Depends(get_db)):
-    ch = listing_requests.submit(db, user, body.channel, body.note, get_api_provider(), _rid(request))
+    ch = listing_requests.submit(db, user, body.channel, body.note, get_api_provider(), _rid(request),
+                                 use_ticket=body.use_ticket)
     db.commit()
     return {"id": ch.id, "youtube_channel_id": ch.youtube_channel_id, "title": ch.title,
             "listing_status": ch.listing_status}
@@ -178,6 +179,12 @@ def listing_preview(channel: str = Query(min_length=2, max_length=200), user: Us
     out = channel_lookup.preview(db, channel, get_api_provider())
     db.commit()  # rate-limit bookkeeping
     return {**out, "listing_fee": get_settings().listing_fee}
+
+
+@router.get("/listing-requests/tickets")
+def my_listing_tickets(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """보유한 상장요청권."""
+    return {"tickets": listing_requests.tickets(db, user.id)}
 
 
 @router.get("/listing-requests/status")

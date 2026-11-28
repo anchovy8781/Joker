@@ -28,6 +28,7 @@ from app.models import (
     User,
 )
 from app.schemas import (
+    ListingTicketsIn,
     QuickListIn,
     SettingIn,
     AdjustmentIn,
@@ -314,6 +315,17 @@ def run_reconciliation(request: Request, admin: User = Depends(require_admin), d
     return {"id": run.id, "status": run.status, "mismatches": run.mismatches_json, "totals": run.totals_json}
 
 
+@router.post("/users/{user_id}/listing-tickets")
+def grant_listing_tickets(user_id: int, body: ListingTicketsIn, request: Request,
+                          admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """상장요청권 지급 / 회수."""
+    from app.services import listing_requests
+
+    left = listing_requests.grant_tickets(db, admin, user_id, body.amount, body.reason, _rid(request))
+    db.commit()
+    return {"user_id": user_id, "tickets": left}
+
+
 @router.post("/users/{user_id}/status")
 def set_user_status(user_id: int, body: UserStatusIn, request: Request,
                     admin: User = Depends(require_admin), db: Session = Depends(get_db)):
@@ -546,7 +558,7 @@ def users(q: str | None = Query(default=None, max_length=32), limit: int = Query
 
     holdings = (select(Position.user_id, func.coalesce(func.sum(Position.quantity * MarketAsset.current_price), 0).label("v"))
                 .join(MarketAsset, MarketAsset.id == Position.asset_id).group_by(Position.user_id).subquery())
-    stmt = (select(User, Account.cash_balance, func.coalesce(holdings.c.v, 0))
+    stmt = (select(User, Account.cash_balance, func.coalesce(holdings.c.v, 0), Account.listing_tickets)
             .join(Account, Account.user_id == User.id).outerjoin(holdings, holdings.c.user_id == User.id)
             .where(User.role.in_(("user", "admin"))))
     if q:
@@ -554,7 +566,7 @@ def users(q: str | None = Query(default=None, max_length=32), limit: int = Query
     rows = db.execute(stmt.order_by((Account.cash_balance + func.coalesce(holdings.c.v, 0)).desc()).limit(limit)).all()
     return [{"id": u.id, "username": u.username, "role": u.role, "status": u.status, "cash": int(c),
              "holdings_value": int(h), "equity": int(c) + int(h), "created_at": u.created_at,
-             "last_login_at": u.last_login_at} for u, c, h in rows]
+             "last_login_at": u.last_login_at, "listing_tickets": t} for u, c, h, t in rows]
 
 
 

@@ -17,6 +17,8 @@ export default function Listings() {
   const win = useApi<ListingWindow>("/api/listing-requests/status", 30_000);
   const mine = useApi<ListingRequest[]>(user ? "/api/listing-requests" : null);
   const account = useApi<Account>(user ? "/api/account" : null);
+  const tix = useApi<{ tickets: number }>(user ? "/api/listing-requests/tickets" : null);
+  const [useTicket, setUseTicket] = useState(true);
   const [channel, setChannel] = useState("");
   const [note, setNote] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
@@ -28,17 +30,20 @@ export default function Listings() {
   if (!user) return <LoginPrompt />;
   const w = win.data;
   const fee = w?.listing_fee ?? 0;
-  const short = account.data ? account.data.available_cash < fee : false;
+  const tickets = tix.data?.tickets ?? 0;
+  const ticket = tickets > 0 && useTicket;  // 상장요청권: no fee, any time, past the daily cap
+  const short = !ticket && account.data ? account.data.available_cash < fee : false;
+  const closed = !ticket && (!w?.open || w?.limit_reached);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setPending(true);
     setMsg(null);
     try {
-      await api("/api/listing-requests", { method: "POST", body: { channel, note: note || null } });
+      await api("/api/listing-requests", { method: "POST", body: { channel, note: note || null, use_ticket: tickets > 0 ? useTicket : false } });
       setMsg("✓ 상장 요청이 접수되었습니다. 운영자 승인 후 상장됩니다.");
       setChannel(""); setNote(""); setPreview(null); setPickerKey((k) => k + 1);
-      mine.reload(); win.reload(); account.reload();
+      mine.reload(); win.reload(); account.reload(); tix.reload();
     } catch (err) {
       setMsg(err instanceof ApiError ? `⚠ ${err.message}` : "실패");
     } finally {
@@ -69,11 +74,17 @@ export default function Listings() {
             <span className="block text-xs text-muted">채널 이름으로 검색해서 고르면 채널 ID가 자동으로 들어가요</span>
             <ChannelPicker key={pickerKey} onPicked={(p) => { setPreview(p); setChannel(p?.youtube_channel_id ?? ""); }} />
           </div>
+          {tickets > 0 && (
+            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-primary/40 bg-primary/10 px-3 py-2.5 text-sm">
+              <span>🎟 상장요청권 사용 <span className="text-muted">(보유 {tickets}장 · 비용 없이 언제든)</span></span>
+              <input type="checkbox" className="h-4 w-4" checked={useTicket} onChange={(e) => setUseTicket(e.target.checked)} />
+            </label>
+          )}
           <div className="flex items-center justify-between rounded-xl bg-panel2 px-3 py-2.5 text-sm">
             <span className="text-muted">상장 신청 비용</span>
-            <span className="font-bold tabular-nums">₩{credits(fee)}</span>
+            <span className="font-bold tabular-nums">{ticket ? "상장요청권 1장" : `₩${credits(fee)}`}</span>
           </div>
-          {account.data && (
+          {account.data && !ticket && (
             <p className={`text-xs ${short ? "text-amber-300" : "text-muted"}`}>
               주문 가능 금액 ₩{credits(account.data.available_cash)}
               {short && <> · 비용이 부족해요. <Link href="/missions" className="underline">미션</Link>으로 모아 보세요.</>}
@@ -82,13 +93,13 @@ export default function Listings() {
           <label className="block text-xs text-muted">요청 사유 (선택)
             <input className="input mt-1" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
           </label>
-          <button className="btn-primary w-full py-2.5" disabled={pending || !preview || !!preview.listing_status || !w?.open || w?.limit_reached || short}>
-            {w?.limit_reached ? "요청 최대한도 도달" : !w?.open ? "오후 7시부터 요청 가능" : short ? "비용 부족" : pending ? "처리 중…" : !preview ? "채널을 먼저 확인해 주세요"
-              : preview.listing_status ? "요청할 수 없는 채널" : `'${preview.title}' ₩${credits(fee)}로 상장 요청`}
+          <button className="btn-primary w-full py-2.5" disabled={pending || !preview || !!preview.listing_status || closed || short}>
+            {closed ? (w?.limit_reached ? "요청 최대한도 도달" : "오후 7시부터 요청 가능") : short ? "비용 부족" : pending ? "처리 중…" : !preview ? "채널을 먼저 확인해 주세요"
+              : preview.listing_status ? "요청할 수 없는 채널" : ticket ? `'${preview.title}' 상장요청권으로 요청` : `'${preview.title}' ₩${credits(fee)}로 상장 요청`}
           </button>
           {msg && <p role="status" className="text-sm">{msg}</p>}
         </form>
-        <p className="mt-3 text-xs text-muted">모든 상장은 운영자 승인제입니다. 거절되면 신청 비용은 전액 환불돼요. 전체 사용자 합계 하루 25개까지 접수되며, 내가 요청한 채널이 상장되면 미션 보상을 받을 수 있어요.</p>
+        <p className="mt-3 text-xs text-muted">모든 상장은 운영자 승인제입니다. 거절되면 신청 비용(또는 상장요청권)은 돌려드려요. 전체 사용자 합계 하루 {w?.limit ?? 25}개까지 접수되며(상장요청권은 예외), 내가 요청한 채널이 상장되면 미션 보상을 받을 수 있어요.</p>
       </Card>
       <Card title="내 요청">
         {!mine.data?.length ? <Empty>요청 내역이 없습니다</Empty> : (
@@ -96,7 +107,7 @@ export default function Listings() {
             {mine.data.map((r) => (
               <li key={r.id} className="flex items-center justify-between gap-2 py-2 text-sm">
                 <div className="min-w-0"><div className="truncate">{r.title}</div><div className="font-mono text-[11px] text-muted">{r.youtube_channel_id}</div></div>
-                <div className="text-right"><div>{STATUS[r.listing_status] ?? r.listing_status}{r.listing_status === "rejected" && r.fee_paid > 0 && <span className="text-xs text-muted"> · 환불됨</span>}</div><div className="text-xs text-muted">{dateTime(r.created_at)}</div></div>
+                <div className="text-right"><div>{STATUS[r.listing_status] ?? r.listing_status}{r.ticket_used && <span className="text-xs text-muted"> · 🎟</span>}{r.listing_status === "rejected" && r.fee_paid > 0 && <span className="text-xs text-muted"> · 환불됨</span>}</div><div className="text-xs text-muted">{dateTime(r.created_at)}</div></div>
               </li>
             ))}
           </ul>

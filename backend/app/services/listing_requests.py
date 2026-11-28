@@ -61,20 +61,63 @@ def refund_fee(db: Session, channel: Channel, actor_id: int | None) -> int:
     return -paid.amount
 
 
+def tickets(db: Session, user_id: int) -> int:
+    acct = db.get(Account, user_id)
+    return acct.listing_tickets if acct else 0
+
+
+def grant_tickets(db: Session, admin: User, user_id: int, amount: int, reason: str,
+                  request_id: str | None = None) -> int:
+    """상장요청권 지급 (or take back with a negative amount; never below zero)."""
+    from app.services.audit import write_audit
+
+    if amount == 0:
+        raise AppError(422, "INVALID_AMOUNT", "0장은 지급할 수 없어요")
+    target = db.get(User, user_id)
+    if target is None or target.role not in ("user", "admin"):
+        raise AppError(404, "NOT_FOUND", "사용자를 찾을 수 없어요")
+    acct = lock_account(db, user_id)
+    if acct.listing_tickets + amount < 0:
+        raise AppError(409, "NOT_ENOUGH_TICKETS", f"보유한 상장요청권이 {acct.listing_tickets}장뿐이에요",
+                       {"tickets": acct.listing_tickets})
+    acct.listing_tickets += amount
+    write_audit(db, "listing_ticket.grant", actor_id=admin.id, target_type="user", target_id=user_id,
+                request_id=request_id, metadata={"amount": amount, "reason": reason, "after": acct.listing_tickets})
+    if amount > 0:
+        notify(db, user_id, "listing_ticket", f"상장요청권 {amount}장 지급",
+               f"수수료 없이, 시간 제한 없이 상장을 요청할 수 있어요. 사유: {reason}", "/listings")
+    db.flush()
+    return acct.listing_tickets
+
+
+def refund_ticket(db: Session, channel: Channel) -> bool:
+    """A rejected request that used a ticket gets the ticket back (once)."""
+    if not channel.listing_ticket_used or not channel.requested_by:
+        return False
+    lock_account(db, channel.requested_by).listing_tickets += 1
+    channel.listing_ticket_used = False
+    db.flush()
+    return True
+
+
 def submit(db: Session, user: User, channel_ref: str, note: str | None,
-           api: YouTubeDataAPIProvider | None, request_id: str | None) -> Channel:
+           api: YouTubeDataAPIProvider | None, request_id: str | None, use_ticket: bool | None = None) -> Channel:
     s = get_settings()
     if user.status != "active":
         raise AppError(403, "ACCOUNT_RESTRICTED", "Restricted accounts cannot request listings")
+    acct = db.get(Account, user.id)
+    have = acct.listing_tickets if acct else 0
+    if use_ticket and have <= 0:
+        raise AppError(409, "NO_LISTING_TICKET", "보유한 상장요청권이 없어요")
+    ticket = have > 0 if use_ticket is None else bool(use_ticket)
     st = window_status(db)
-    if not st["open"]:
+    if not ticket and not st["open"]:
         raise AppError(409, "LISTING_REQUESTS_CLOSED", "상장 요청은 매일 오후 7시부터 가능합니다",
                        {"opens_at": st["opens_at"].isoformat()})
-    if st["limit_reached"]:
+    if not ticket and st["limit_reached"]:
         raise AppError(409, "LISTING_REQUEST_LIMIT_REACHED", "오늘의 상장 요청 최대한도에 도달했습니다",
                        {"limit": st["limit"]})
-    acct = db.get(Account, user.id)
-    if s.listing_fee > 0 and (acct is None or acct.cash_balance - acct.reserved_cash < s.listing_fee):
+    if not ticket and s.listing_fee > 0 and (acct is None or acct.cash_balance - acct.reserved_cash < s.listing_fee):
         raise AppError(409, "INSUFFICIENT_FUNDS",
                        f"상장 신청 비용 {s.listing_fee:,} 크레딧이 필요합니다 (미션으로 모을 수 있어요)",
                        {"listing_fee": s.listing_fee})
@@ -97,7 +140,7 @@ def submit(db: Session, user: User, channel_ref: str, note: str | None,
             title = snap.title
     # Serialise the global daily cap, then re-count inside the lock.
     db.execute(text("SELECT pg_advisory_xact_lock(hashtext('yex_listing_requests'))"))
-    if window_status(db)["limit_reached"]:
+    if not ticket and window_status(db)["limit_reached"]:
         raise AppError(409, "LISTING_REQUEST_LIMIT_REACHED", "오늘의 상장 요청 최대한도에 도달했습니다")
     ch = register_channel(db, youtube_channel_id=value, title=title, data_source="youtube_api",
                           category=None, actor_id=user.id, request_id=request_id,
@@ -105,7 +148,13 @@ def submit(db: Session, user: User, channel_ref: str, note: str | None,
     kind, ref = channel_lookup.parse_channel_ref(channel_ref)
     if kind == "handle":
         ch.handle = ref
-    if s.listing_fee > 0:
+    if ticket:
+        acct = lock_account(db, user.id)
+        if acct.listing_tickets <= 0:  # spent by a concurrent request
+            raise AppError(409, "NO_LISTING_TICKET", "보유한 상장요청권이 없어요")
+        acct.listing_tickets -= 1
+        ch.listing_ticket_used = True
+    elif s.listing_fee > 0:
         post_entry(db, lock_account(db, user.id), entry_type="listing_fee", amount=-s.listing_fee,
                    transaction_id=uuid.uuid4(), reference_type="channel", reference_id=ch.id,
                    actor_id=user.id, memo=f"Listing request fee: {title}")
@@ -119,4 +168,5 @@ def mine(db: Session, user: User) -> list[dict]:
     rows = db.execute(select(Channel).where(Channel.requested_by == user.id).order_by(Channel.id.desc())).scalars()
     return [{"id": c.id, "youtube_channel_id": c.youtube_channel_id, "title": c.title,
              "listing_status": c.listing_status, "created_at": c.created_at, "note": c.request_note,
-             "fee_paid": -fee.amount if (fee := _fee_paid(db, c.id)) else 0} for c in rows]
+             "fee_paid": -fee.amount if (fee := _fee_paid(db, c.id)) else 0,
+             "ticket_used": c.listing_ticket_used} for c in rows]

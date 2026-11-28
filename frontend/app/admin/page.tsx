@@ -232,7 +232,7 @@ function Overview({ go }: { go: (t: (typeof TABS)[number][0]) => void }) {
 }
 
 type UserRow = { id: number; username: string; role: string; status: string; cash: number; holdings_value: number; equity: number;
-  created_at: string; last_login_at: string | null };
+  created_at: string; last_login_at: string | null; listing_tickets?: number };
 
 function Users() {
   const [q, setQ] = useState("");
@@ -269,6 +269,18 @@ function Users() {
               {open === u.id && (
                 <div className="mt-3 space-y-3 border-t border-line pt-3 text-sm">
                   <div className="text-muted">현금 ₩{credits(u.cash)} · 보유 주식 평가 ₩{credits(u.holdings_value)}</div>
+                  <div>
+                    <div className="mb-1.5 font-semibold">🎟 상장요청권 <span className="font-normal text-muted">보유 {u.listing_tickets ?? 0}장</span></div>
+                    <div className="grid grid-cols-4 gap-2">
+                      {[1, 3, 5].map((n) => (
+                        <button key={n} className="btn-primary py-2" disabled={busy}
+                          onClick={() => run(`/api/admin/users/${u.id}/listing-tickets`, { amount: n, reason: "관리자 지급" }, `${u.username}에게 상장요청권 ${n}장 지급`)}>+{n}장</button>
+                      ))}
+                      <button className="btn-danger py-2" disabled={busy || !u.listing_tickets}
+                        onClick={() => run(`/api/admin/users/${u.id}/listing-tickets`, { amount: -1, reason: "관리자 회수" }, `${u.username}에게서 상장요청권 1장 회수`)}>−1장</button>
+                    </div>
+                    <p className="mt-1 text-xs text-muted">1장 = 비용 없이, 시간·하루 한도 상관없이 상장 요청 1회 (거절되면 돌려받아요)</p>
+                  </div>
                   <div>
                     <div className="mb-1.5 font-semibold">크레딧 지급 / 회수</div>
                     <div className="flex flex-wrap gap-1.5">
