@@ -464,10 +464,13 @@ def requote_market_maker(db: Session, asset_id: int) -> dict:
     fee_bps = fee_policy(asset, now).bps
     rows: list[Order] = []
     crossing: list[OrderRequest] = []
+    from app.services import liquidity
+
+    level = liquidity.book_level_value(asset)  # bigger stocks get a deeper book
     prev_ask = prev_bid = centre
     for k in range(s.mm_levels):
         offset = s.mm_half_spread_bps + k * s.mm_step_bps
-        size_value = s.mm_level_value * (2 + k) // 2  # deeper levels hold a little more
+        size_value = int(level * (2 + k) // 2)  # deeper levels hold a little more
         # quotes sit on the 호가단위 grid, at least one tick apart
         ask = max(krx.ceil_tick(bps_up(centre, offset)), krx.step(prev_ask, 1) if k else krx.ceil_tick(centre + 1))
         prev_ask = ask

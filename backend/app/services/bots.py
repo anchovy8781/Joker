@@ -36,7 +36,7 @@ from app.config import get_settings
 from app.errors import AppError
 from app.models import Account, Channel, LedgerEntry, MarketAsset, MarketBar, Position, Trade, User
 from app.security import utcnow
-from app.services import bot_league, intraday, krx, market_hours
+from app.services import bot_league, intraday, krx, liquidity, market_hours
 from app.services.fees import bps_down, bps_up
 from app.services.ledger import lock_account, post_entry
 from app.services.listing import fund_market_maker, get_market_maker, requote_market_maker
@@ -308,7 +308,7 @@ def tape_orders(asset: MarketAsset, fair: int, rng: random.Random, now: datetime
     for _ in range(n):
         p_buy = 0.5 + lean + max(-0.02, min(0.02, gap)) + rng.gauss(0, 0.1)
         side = "buy" if rng.random() < max(0.06, min(0.94, p_buy)) else "sell"
-        value = get_settings().mm_level_value * rng.lognormvariate(-0.5, 0.8) * m["vol"] ** 0.5
+        value = liquidity.order_level_value(asset) * rng.lognormvariate(-0.5, 0.8) * m["vol"] ** 0.5
         if rng.random() < 0.01:  # an occasional block trade
             value *= rng.uniform(2, 4)
         out.append((side, value))
@@ -355,7 +355,7 @@ def crowd_orders(asset: MarketAsset, rng: random.Random, now: datetime) -> list[
     """This tick's (kind, side, value) from the crowds that trade on what the chart just did.
     Together they make moves feed on themselves for a while (breakouts chased, drops panic-sold)
     and then exhaust (dips bought, scalpers taking the other side)."""
-    level = get_settings().mm_level_value
+    level = liquidity.order_level_value(asset)
     price = max(1, asset.current_price)
     r1, r10, r60 = (_ret(asset.id, price, now, s) for s in (60, 600, 3600))
     rng30 = _range(asset.id, now, 1800)
@@ -624,8 +624,11 @@ _sell_debt: dict[tuple[int, str], float] = {}  # sell value that found no shares
 ALLOCATION_LEVELS = {"institution": 12, "foreign": 10, "quant": 6, "swing": 4, "breakout": 3, "dip_buyer": 3}
 
 
-def _allocation_shares(kind: str, price: int) -> int:
-    return max(1, int(get_settings().mm_level_value * ALLOCATION_LEVELS.get(kind, 2) // max(1, price)))
+def _allocation_shares(kind: str, asset: MarketAsset) -> int:
+    """A crowd member's starting block of a stock (and, doubled, its holding cap): bigger for
+    bigger, more liquid stocks."""
+    price = max(1, asset.current_price)
+    return max(1, int(liquidity.order_level_value(asset) * ALLOCATION_LEVELS.get(kind, 2) // price))
 
 
 def _allocate(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], held: dict, cash: dict) -> None:
@@ -644,7 +647,7 @@ def _allocate(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], hel
     kind, bot = _sysrand.choice(candidates)
     _allocated.add((bot.id, asset.id))
     price = krx.ceil_tick(max(1, asset.current_price))
-    qty = _allocation_shares(kind, price)
+    qty = _allocation_shares(kind, asset)
     qty = min(qty, max(0, cash.get(bot.id, 0) // (price * 2)), get_settings().max_order_quantity)
     mm = get_market_maker(db)
     pos = db.get(Position, (mm.id, asset.id))
@@ -676,7 +679,7 @@ def desk_orders(asset: MarketAsset, rng: random.Random, now: datetime,
     """This tick's (kind, side, value) from 기관, 외국인 and 세력. Whales accumulate or
     distribute per their campaign, and sometimes 개미털기: a sudden dump that scares retail
     out (they panic-sell with it), after which the whale buys back cheaper."""
-    level = get_settings().mm_level_value
+    level = liquidity.order_level_value(asset)
     out: list[tuple] = []
     for kind, p_act, mu in (("institution", 0.22, 0.3), ("foreign", 0.18, 0.5)):
         if rng.random() < p_act:
@@ -722,7 +725,7 @@ def _spoof(db: Session, asset: MarketAsset, whales: list[User], now: datetime) -
         return
     whale = _sysrand.choice(whales)
     price = krx.floor_tick(bps_down(max(1, asset.current_price), _sysrand.randint(50, 120)))
-    qty = max(1, int(get_settings().mm_level_value * _sysrand.uniform(3, 6) // price))
+    qty = max(1, int(liquidity.book_level_value(asset) * _sysrand.uniform(3, 6) // price))
     try:
         with db.begin_nested():
             r = place_order(db, whale, OrderRequest(asset.id, "buy", "limit", qty, price, f"bot:{uuid.uuid4().hex}"))
@@ -810,7 +813,7 @@ def _tape_asset(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], r
             # about as much as it can sell. With unlimited buying (cash and refills) but selling
             # capped by holdings, every rally ran on while every selloff stalled.
             if kind != "whale":
-                room = 2 * _allocation_shares(kind, price) - held.get((bot.id, asset.id), 0)
+                room = 2 * _allocation_shares(kind, asset) - held.get((bot.id, asset.id), 0)
                 if room <= 0:
                     continue
                 value = min(value, room * price)

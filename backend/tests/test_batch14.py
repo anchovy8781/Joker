@@ -57,3 +57,30 @@ def test_a_new_long_video_is_bigger_news_than_a_new_short(db, asset):
         assert round(hours) == (48 if kind == "long" else 16)
     events = {e.event_type: float(e.event_score) for e in db.query(MarketEvent).filter_by(asset_id=asset)}
     assert events["new_long_video"] > events["new_short_video"] > 0
+
+
+def test_listing_terms_give_popular_channels_more_shares_and_bigger_caps():
+    from app.services import krx
+    from app.services.channel_lookup import listing_terms
+
+    small, mid, big = (listing_terms(s, s * 200) for s in (20_000, 2_000_000, 200_000_000))
+    assert small["listing_popularity"] < mid["listing_popularity"] < big["listing_popularity"] <= 50
+    assert small["shares_outstanding"] < mid["shares_outstanding"] < big["shares_outstanding"] <= 5_000_000
+    assert small["market_cap"] < mid["market_cap"] < big["market_cap"]
+    assert all(1_000 <= t["initial_price"] <= 150_000 and krx.on_tick(t["initial_price"]) for t in (small, mid, big))
+    # a heavily watched channel lists higher than a rarely watched one of the same size
+    assert listing_terms(1_000_000, 900_000_000)["initial_price"] > listing_terms(1_000_000, 20_000_000)["initial_price"]
+    assert listing_terms(None) == {"listing_popularity": None, "shares_outstanding": 1_000_000,
+                                   "initial_price": 10_000, "market_cap": 10_000_000_000}
+
+
+def test_bigger_stocks_get_deeper_books_and_calmer_days():
+    from types import SimpleNamespace
+
+    from app.services import liquidity
+
+    small = SimpleNamespace(current_price=3_000, reference_price=3_000, shares_outstanding=200_000)
+    big = SimpleNamespace(current_price=60_000, reference_price=60_000, shares_outstanding=2_500_000)
+    assert liquidity.factor(small) < 1 < liquidity.factor(big)
+    assert liquidity.book_level_value(big) > liquidity.order_level_value(big) > liquidity.order_level_value(small)
+    assert liquidity.volatility_scale(small) > 1 > liquidity.volatility_scale(big)

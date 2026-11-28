@@ -24,7 +24,10 @@ def test_daily_update_starts_from_the_close_not_the_old_reference(db, asset):
     assert upd.inputs_json["base_price"] == 12_340 and upd.inputs_json["previous_reference"] == 10_000
 
 
-def test_new_crowds_get_a_starting_block_and_trade_both_ways(db, asset):
+def test_new_crowds_get_a_starting_block_and_trade_both_ways(db, asset, monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "vi_enabled", False)  # a VI would pause the tape mid-test
     users = bots.ensure_bots(db)
     db.commit()
     assert len(bots.PERSONAS) >= 50 and {p.kind for p in bots.PERSONAS} >= set(bots.CROWD_KINDS)
@@ -37,14 +40,16 @@ def test_new_crowds_get_a_starting_block_and_trade_both_ways(db, asset):
                                                         Position.quantity > 0)).scalars().all()
     by_id = {u.id: bots.BY_NAME[u.username].kind for u in users}
     got_block = {by_id[b] for b, aid in bots._allocated if aid == asset}
-    assert got_block >= set(bots.CROWD_KINDS)  # 공모 배정: every crowd got a block, so it can sell too
+    held_any = {by_id[uid] for uid in holders}
+    # 공모 배정: every crowd got a block (or already bought in by itself), so it can sell too
+    assert got_block | held_any >= set(bots.CROWD_KINDS)
     assert holders
     # holding cap: nobody holds more than twice its starting block
     price = db.get(MarketAsset, asset).current_price
     for uid, qty in db.execute(select(Position.user_id, Position.quantity).where(
             Position.asset_id == asset, Position.user_id.in_(ids))).all():
         kind = next(p.kind for p in bots.PERSONAS if p.username == next(u.username for u in users if u.id == uid))
-        assert qty <= 2 * bots._allocation_shares(kind, price) * 1.5
+        assert qty <= 2 * bots._allocation_shares(kind, db.get(MarketAsset, asset)) * 1.5
     assert reconciliation.reconcile(db).status == "ok"
 
 
@@ -52,7 +57,7 @@ def test_crowd_orders_follow_the_chart_both_ways():
     from collections import deque
 
     class A:
-        id, current_price, intraday_detail = 999, 10_000, {}
+        id, current_price, reference_price, shares_outstanding, intraday_detail = 999, 10_000, 10_000, 1_000_000, {}
 
     now = utcnow()
     rising = deque([(now - timedelta(seconds=s), int(10_000 / (1 + s / 3600 * 0.06))) for s in range(3600, 0, -10)])

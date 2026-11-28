@@ -82,7 +82,9 @@ def test_approval_prices_a_real_channel_from_its_fetched_numbers(make_user, make
     monkeypatch.setattr(admin_api, "get_api_provider", lambda: FakeAPI())
     r = admin.post(f"/api/admin/channels/{cid}/approve", json={"reason": "상장 승인"})
     assert r.status_code == 201, r.text
-    assert r.json()["initial_price"] == 35_000  # 3,456,000 subscribers / 100, two significant digits
+    terms = channel_lookup.listing_terms(3_456_000, 9_000_000)
+    assert r.json()["initial_price"] == terms["initial_price"] and r.json()["shares_outstanding"] == terms["shares_outstanding"]
+    assert terms["initial_price"] != 10_000  # priced from the fetched numbers, not the default
     db.expire_all()
     ch = db.get(Channel, cid)
     assert ch.last_data_update_at is not None and ch.title == "Real Channel" and ch.data_quality_status == "ok"

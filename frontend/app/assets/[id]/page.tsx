@@ -183,6 +183,7 @@ export default function AssetPage() {
               <Metric label="거래대금 (24h)" value={`${compact(a.turnover_24h)}`} />
               <Metric label="거래량 (24h)" value={`${credits(a.volume_24h)}주`} />
               <Metric label="인기도" value={a.popularity_score ? `${a.popularity_score} / 50 ${popularityLabel(a.popularity_score)}` : "—"} />
+              <Metric label="상장 주식 수" value={`${compact(a.shares_outstanding)}주`} />
             </div>
             {a.channel.content_mix && <ContentMix mix={a.channel.content_mix} />}
             <Card title="투자자별 수급" right={<span className="text-xs text-muted">최근 5일</span>}>

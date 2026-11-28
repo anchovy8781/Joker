@@ -432,7 +432,11 @@ def _update_asset(db, asset_id, effective, now, medians, auto_halt) -> str:
                                   market_cap=asset.reference_price * asset.shares_outstanding)
     sent, sent_info = sentiment_return(db, asset_id, now, pop_now, pop_median)
     # Order flow is already in the close; only fundamentals and sentiment move it overnight.
-    raw, daily = combine(fund, 0.0, sent)
+    # Small caps react more, big caps (popular channels, many shares) less: services/liquidity.py.
+    from app.services import liquidity
+
+    size = liquidity.volatility_scale(asset)
+    raw, daily = combine(fund * size, 0.0, sent * size)
     new = next_price(close, daily)
 
     db.add(PriceUpdate(
@@ -445,7 +449,7 @@ def _update_asset(db, asset_id, effective, now, medians, auto_halt) -> str:
         inputs_json={
             "features": asdict(feats), "market_medians": list(medians),
             "fundamental": fund_info, "flow": flow_info, "sentiment": sent_info,
-            "base_price": close, "previous_reference": old, "data_source": channel.data_source,
+            "base_price": close, "previous_reference": old, "size_scale": round(size, 4), "data_source": channel.data_source,
             "popularity": {"now": pop_now, "7d_ago": pop_prev, "market_median": pop_median},
         },
     ))

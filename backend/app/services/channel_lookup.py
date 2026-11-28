@@ -3,6 +3,7 @@ YouTube channel ID, and suggest listing terms for an administrator."""
 
 import html
 import json
+import math
 import re
 import time
 from urllib.parse import quote, unquote
@@ -258,15 +259,54 @@ def prefetch(db: Session, channel: Channel, api: YouTubeDataAPIProvider | None) 
     return None
 
 
+def _two_digits(n: float) -> int:
+    n = int(n)
+    digits = len(str(n)) - 2
+    return int(round(n, -digits)) if digits > 0 else n
+
+
+def listing_terms(subs: int | None, views: int | None = None) -> dict:
+    """공모 조건 from the channel's public numbers.
+
+    * 상장 인기도 (1-50): mostly subscribers on a log scale (1천 ≈ 5, 1만 ≈ 13, 10만 ≈ 21,
+      100만 ≈ 29, 1000만 ≈ 37, 1억 ≈ 45), nudged by how much its videos are watched per subscriber.
+    * 상장 주식 수: the more popular, the more shares (100,000 … 5,000,000) — popular stocks get
+      a big float and trade like large caps (see services/liquidity.py).
+    * 공모가: grows with audience size on a compressed (power 0.35) scale, so prices spread over
+      about 1,000 … 150,000 instead of everything big hitting one cap; heavily watched channels
+      list a little higher, rarely watched ones a little lower.
+    시가총액 = 공모가 × 주식 수, so a popular channel is worth far more in total even at a similar price."""
+    if not subs:
+        return {"listing_popularity": None, "shares_outstanding": 1_000_000, "initial_price": 10_000,
+                "market_cap": 10_000 * 1_000_000}
+    ratio = (views / subs) if views else 200.0  # views per subscriber; ~200 is typical
+    pop = 8 * math.log10(max(subs, 10)) - 19 + 3 * math.tanh(math.log10(max(ratio, 1) / 200))
+    pop = int(max(1, min(50, round(pop))))
+    shares = _two_digits(max(100_000, min(5_000_000, 100_000 * 2 ** ((pop - 10) / 8))))
+    engagement = max(0.75, min(1.3, (ratio / 200) ** 0.12))
+    price = _nice_price_wide(1_000 * (subs / 1_000) ** 0.35 * engagement)
+    return {"listing_popularity": pop, "shares_outstanding": shares, "initial_price": price,
+            "market_cap": price * shares}
+
+
+def _nice_price_wide(raw: float) -> int:
+    """Two significant digits within 1,000 … 150,000, on the 호가단위 grid."""
+    from app.services import krx
+
+    return krx.floor_tick(_two_digits(max(1_000, min(150_000, raw))))
+
+
 def suggest_listing(db: Session, channel: Channel, subs_hint: int | None = None) -> dict:
     """Default listing terms so an administrator can approve with one tap."""
-    subs = db.execute(select(ChannelMetric.metric_value).where(
-        ChannelMetric.channel_id == channel.id, ChannelMetric.metric_type == "subscriber_count",
-    ).order_by(ChannelMetric.observed_at.desc()).limit(1)).scalar() or subs_hint
-    price = _nice_price(subs / 100) if subs else 10_000
+    def latest(metric: str):
+        return db.execute(select(ChannelMetric.metric_value).where(
+            ChannelMetric.channel_id == channel.id, ChannelMetric.metric_type == metric,
+        ).order_by(ChannelMetric.observed_at.desc()).limit(1)).scalar()
+
+    subs = latest("subscriber_count") or subs_hint
+    terms = listing_terms(subs, latest("view_count"))
     symbol = unique_symbol(db, symbol_base(channel))
-    return {"symbol": symbol, "initial_price": price, "shares_outstanding": 1_000_000,
-            "subscriber_count": subs}
+    return {"symbol": symbol, **terms, "subscriber_count": subs}
 
 
 _INITIAL_DATA = re.compile(r"(?:var ytInitialData|window\[\"ytInitialData\"\])\s*=\s*(\{.+?\});\s*</script>", re.S)

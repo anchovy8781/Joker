@@ -62,7 +62,8 @@ def clean_tables(migrated_db):
     bot_league.reset_for_tests()
     from app.services import bots
 
-    for state in (bots._allocated, bots._sell_debt, bots._hist, bots._trends, bots._desks, bots._whale_flow):
+    for state in (bots._allocated, bots._sell_debt, bots._hist, bots._trends, bots._desks, bots._whale_flow,
+                  bots._spoofs, bots._shakeouts, bots._campaigns, bots._moods, bots._centres):
         state.clear()
     yield
     reset_engine()
