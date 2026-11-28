@@ -59,9 +59,13 @@ export default function Missions() {
                     </div>
                     <div className="mt-1 text-xs text-muted">{credits(Math.min(m.progress, m.target))} / {credits(m.target)} · 보상 <b className="text-text">{credits(m.reward)}</b> 크레딧</div>
                   </div>
-                  <button className="btn-primary shrink-0" disabled={!m.claimable || busy === m.code} onClick={() => claim(m.code)}>
-                    {m.claimed ? "완료" : m.claimable ? "보상 받기" : "진행 중"}
-                  </button>
+                  {m.claimable ? (
+                    <button className="btn-primary shrink-0" disabled={busy === m.code} onClick={() => claim(m.code)}>보상 받기</button>
+                  ) : (
+                    <span className={`shrink-0 text-sm font-bold ${m.claimed ? "text-emerald-400" : "text-muted"}`}>
+                      {m.claimed ? "✓ 완료" : `${Math.floor(Math.min(1, m.progress / m.target) * 100)}%`}
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>

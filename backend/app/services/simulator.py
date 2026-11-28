@@ -20,7 +20,7 @@ _started = False
 _stop = threading.Event()
 
 
-_last_persona_round = 0.0
+_last_persona_round = float("-inf")  # the first round runs right away (monotonic time can be small after a boot)
 _last_retention = time.monotonic()  # first pass a while after start (startup runs its own rescue)
 
 # Live numbers for the status page: is the simulator running here, how long ticks take and

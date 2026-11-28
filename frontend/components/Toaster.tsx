@@ -25,7 +25,7 @@ export function Toaster() {
   }, []);
   if (!items.length) return null;
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-24 z-50 flex flex-col items-center gap-2 px-4 lg:bottom-8" aria-live="polite">
+    <div className="pointer-events-none fixed inset-x-0 top-[calc(3.75rem+env(safe-area-inset-top))] z-50 flex flex-col items-center gap-2 px-4 lg:bottom-8 lg:top-auto" aria-live="polite">
       {items.map((t) => (
         <div key={t.id} className={`toast-in pointer-events-auto max-w-md rounded-2xl px-4 py-3 text-sm font-semibold shadow-2xl ${TONE[t.tone]}`}>
           {t.text}

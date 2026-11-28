@@ -70,6 +70,8 @@ export default function AssetPage() {
   const account = useApi<Account>(user ? "/api/account" : null, 10_000);
   const hours = useMarketHours();
   const [panel, setPanel] = useState<"order" | "auto" | "alert">("order");
+  const [tab, setTab] = useState<"chart" | "book" | "info" | "talk">("chart");
+  const [sheet, setSheet] = useState(false);  // mobile: the order panel as a bottom sheet
   const [sideReq, setSideReq] = useState<{ side: "buy" | "sell"; n: number } | undefined>();
   const positions = useApi<Position[]>(user ? "/api/account/positions" : null, 10_000);
   const orders = useApi<Order[]>(user ? `/api/orders?asset_id=${id}&limit=20` : null, 10_000);
@@ -82,37 +84,39 @@ export default function AssetPage() {
   const latest = m[m.length - 1];
   const refresh = () => { asset.reload(); book.reload(); trades.reload(); account.reload(); positions.reload(); orders.reload(); };
 
+  const tabCls = (k: typeof tab) => `${tab === k ? "" : "hidden"} lg:block`;
+  const openOrder = (side?: "buy" | "sell") => {
+    setPanel("order");
+    if (side) setSideReq({ side, n: Date.now() });
+    setSheet(true);
+  };
+  const held = pos ? pos.quantity : 0;
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-3 pb-24 lg:pb-0">
       <div className="flex items-center gap-3">
-        <ChannelAvatar src={a.channel.thumbnail_url} title={a.channel.title} seed={a.symbol} size={64} />
+        <ChannelAvatar src={a.channel.thumbnail_url} title={a.channel.title} seed={a.symbol} size={48} />
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-xl font-bold">{a.channel.title.replace(/^\[DEMO\]\s*/, "")}</h1>
-          <div className="flex flex-wrap items-center gap-1.5 text-sm text-muted">
+          <h1 className="truncate text-lg font-bold leading-tight">{a.channel.title.replace(/^\[DEMO\]\s*/, "")}</h1>
+          <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
             <span className="font-mono">{a.symbol}</span>
-            {a.channel.handle && <span>· {a.channel.handle}</span>}
             <DemoBadge isDemo={a.is_demo} />
             <TradingBadge status={a.trading_status} reason={a.halt_reason} />
-            <FreshnessBadge f={a.freshness} />
+            {a.freshness.status !== "fresh" && <FreshnessBadge f={a.freshness} />}
           </div>
         </div>
       </div>
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <PriceTicker price={a.current_price} />
-        <Change value={a.change} percent={a.change_pct} />
-        <span className="text-xs text-muted">기준가 {credits(a.reference_price)} · 상한가 <span className="text-up">{credits(a.upper_limit)}</span> · 하한가 <span className="text-down">{credits(a.lower_limit)}</span> · 인기도 {a.popularity_score ?? "—"}/50 {popularityLabel(a.popularity_score)}</span>
-      </div>
-      <div className="flex gap-2 lg:hidden">
-        <a href="#order-card" onClick={() => { setPanel("order"); setSideReq({ side: "buy", n: Date.now() }); }}
-          className="flex-1 rounded-full bg-up py-3 text-center font-bold text-white">매수</a>
-        <a href="#order-card" onClick={() => { setPanel("order"); setSideReq({ side: "sell", n: Date.now() }); }}
-          className="flex-1 rounded-full bg-down py-3 text-center font-bold text-white">매도</a>
-      </div>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Metric label="시가총액" value={`${compact(a.market_cap)}`} />
-        <Metric label="거래대금 (24h)" value={`${compact(a.turnover_24h)}`} />
-        <Metric label="거래량 (24h)" value={`${credits(a.volume_24h)}주`} />
-        <Metric label="인기도" value={a.popularity_score ? `${a.popularity_score} / 50` : "—"} />
+      <div>
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <PriceTicker price={a.current_price} />
+          <Change value={a.change} percent={a.change_pct} />
+        </div>
+        <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-muted">
+          <span>상한가 <span className="text-up">{credits(a.upper_limit)}</span></span>
+          <span>하한가 <span className="text-down">{credits(a.lower_limit)}</span></span>
+          <span>거래대금 {compact(a.turnover_24h)}</span>
+          {held > 0 && <span className="font-semibold text-text">보유 {credits(held)}주</span>}
+        </div>
       </div>
       {a.fee_surcharge_reason && (
         <div className="rounded-xl border border-orange-500/50 bg-orange-500/10 px-4 py-2 text-sm text-orange-200">
@@ -132,80 +136,100 @@ export default function AssetPage() {
         </div>
       )}
 
+      <div role="tablist" aria-label="종목 정보" className="sticky top-[calc(3.25rem+env(safe-area-inset-top))] z-10 -mx-4 flex gap-1 border-b border-line bg-bg/95 px-4 backdrop-blur lg:hidden">
+        {([["chart", "차트"], ["book", "호가"], ["info", "정보"], ["talk", "토론"]] as const).map(([k, l]) => (
+          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+            className={`flex-1 border-b-2 py-2.5 text-[15px] font-bold ${tab === k ? "border-text text-text" : "border-transparent text-muted"}`}>{l}</button>
+        ))}
+      </div>
+
       <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
-        <div className="space-y-4">
-          <LivePanel assetId={a.id} />
-          <Card title="차트">
-            <div className="mb-2 flex gap-1.5" role="tablist" aria-label="차트 종류">
-              {GROUPS.map((g) => (
-                <button key={g} role="tab" aria-selected={iv.group === g}
-                  onClick={() => setChartInterval(INTERVALS.find((x) => x.group === g)!.key)}
-                  className={`chip flex-1 px-2 py-1.5 text-sm ${iv.group === g ? "chip-on" : ""}`}>{g === "초" || g === "분" ? `${g}봉` : g}</button>
-              ))}
-            </div>
-            {(iv.group === "초" || iv.group === "분") && (
-              <div className="mb-2 flex gap-1.5" role="tablist" aria-label={`${iv.group}봉 간격`}>
-                {INTERVALS.filter((x) => x.group === iv.group).map((x) => (
-                  <button key={x.key} role="tab" aria-selected={chartInterval === x.key} onClick={() => setChartInterval(x.key)}
-                    className={`flex-1 rounded-full border px-2 py-1 text-xs font-semibold ${chartInterval === x.key ? "border-text text-text" : "border-line text-muted"}`}>{x.label}</button>
+        <div className={`${tab === "chart" || tab === "info" ? "" : "hidden"} space-y-4 lg:block`}>
+          <div className={`${tabCls("chart")} space-y-4`}>
+            <Card>
+              <div className="mb-2 flex gap-1.5" role="tablist" aria-label="차트 종류">
+                {GROUPS.map((g) => (
+                  <button key={g} role="tab" aria-selected={iv.group === g}
+                    onClick={() => setChartInterval(INTERVALS.find((x) => x.group === g)!.key)}
+                    className={`chip flex-1 px-2 py-1.5 text-sm ${iv.group === g ? "chip-on" : ""}`}>{g === "초" || g === "분" ? `${g}봉` : g}</button>
                 ))}
               </div>
-            )}
-            <div className="mb-3 flex flex-wrap gap-1.5">
-              {([["ma", "이동평균선"], ["trend", "추세선"], ["profile", "매물대"]] as const).map(([k, label]) => (
-                <button key={k} aria-pressed={show[k]} onClick={() => setShow({ ...show, [k]: !show[k] })}
-                  className={`rounded-full border px-3 py-1 text-xs font-semibold ${show[k] ? "border-text text-text" : "border-line text-muted"}`}>
-                  {show[k] ? "✓ " : ""}{label}
-                </button>
-              ))}
-            </div>
-            <CandleChart bars={bars.data ?? []} interval={chartInterval} profile={show.profile ? profile.data : null} show={show} />
-          </Card>
-
-          <Card title="투자자별 수급" right={<span className="text-xs text-muted">최근 5일</span>}>
-            <InvestorFlow assetId={a.id} />
-          </Card>
-
-          <Card title="채널 공개 지표" right={<span className="text-xs text-muted">{a.is_demo ? "데모 공급자 생성값" : "YouTube Data API 공개 통계"}</span>}>
-            <ChannelGrowth assetId={a.id} fallback={{ subscribers: latest?.subscriber_count ?? null, views: latest?.view_count ?? null }} />
-            <p className="mt-3 text-xs text-muted">변화량은 2분마다 모은 기록과 일별 기록으로 계산해요. 기록이 기간보다 짧으면 있는 기록의 기간 기준으로 보여 줘요. YouTube는 구독자 수를 앞 3자리까지만 반올림해 공개해서, 구독자 변화는 계단식으로 보일 수 있어요. 데이터 품질: {a.channel.data_quality_status}</p>
-          </Card>
-
-          <div className="grid gap-4 md:grid-cols-2">
-            <Card title="시장 이벤트 (검증된 데이터 기반)">
-              {!events.data?.length ? <Empty>이벤트 없음</Empty> : (
-                <ul className="space-y-2 text-sm">
-                  {events.data.slice(0, 8).map((e) => (
-                    <li key={e.id} className="flex items-center justify-between gap-2">
-                      <span>{e.event_score > 0 ? "▲" : "▼"} {EVENT_LABEL[e.event_type] ?? e.event_type}</span>
-                      <span className={`text-xs ${e.active ? "text-text" : "text-muted line-through"}`}>{e.active ? "반영 중" : "만료"} · {dateTime(e.observed_at)}</span>
-                    </li>
+              {(iv.group === "초" || iv.group === "분") && (
+                <div className="mb-2 flex gap-1.5" role="tablist" aria-label={`${iv.group}봉 간격`}>
+                  {INTERVALS.filter((x) => x.group === iv.group).map((x) => (
+                    <button key={x.key} role="tab" aria-selected={chartInterval === x.key} onClick={() => setChartInterval(x.key)}
+                      className={`flex-1 rounded-full border px-2 py-1 text-xs font-semibold ${chartInterval === x.key ? "border-text text-text" : "border-line text-muted"}`}>{x.label}</button>
                   ))}
-                </ul>
+                </div>
               )}
+              <div className="mb-3 flex flex-wrap gap-1.5">
+                {([["ma", "이동평균선"], ["trend", "추세선"], ["profile", "매물대"]] as const).map(([k, label]) => (
+                  <button key={k} aria-pressed={show[k]} onClick={() => setShow({ ...show, [k]: !show[k] })}
+                    className={`rounded-full border px-3 py-1 text-xs font-semibold ${show[k] ? "border-text text-text" : "border-line text-muted"}`}>
+                    {show[k] ? "✓ " : ""}{label}
+                  </button>
+                ))}
+              </div>
+              <CandleChart bars={bars.data ?? []} interval={chartInterval} profile={show.profile ? profile.data : null} show={show} />
             </Card>
-            <Card title="일일 가격 산정 내역">
-              {!updates.data?.length ? <Empty>아직 산정 기록이 없습니다</Empty> : (
-                <table className="table text-xs">
-                  <thead><tr><th>날짜</th><th className="num">이전 → 신규</th><th className="num">변동</th><th>상태</th></tr></thead>
-                  <tbody>
-                    {updates.data.slice(0, 7).map((u) => (
-                      <tr key={u.effective_date} title={`실적 ${u.fundamental_return ?? "-"} / 수급 ${u.flow_return ?? "-"} / 심리 ${u.sentiment_return ?? "-"}`}>
-                        <td>{u.effective_date}</td>
-                        <td className="num">{credits(u.old_price)} → {credits(u.new_price)}</td>
-                        <td className="num">{u.daily_return ? pct(Number(u.daily_return) * 100) : "—"}</td>
-                        <td>{u.status === "applied" ? "적용" : u.status === "skipped" ? "보류(데이터)" : "실패·유지"}</td>
-                      </tr>
+
+            <LivePanel assetId={a.id} />
+          </div>
+          <div className={`${tabCls("info")} space-y-4`}>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <Metric label="시가총액" value={`${compact(a.market_cap)}`} />
+              <Metric label="거래대금 (24h)" value={`${compact(a.turnover_24h)}`} />
+              <Metric label="거래량 (24h)" value={`${credits(a.volume_24h)}주`} />
+              <Metric label="인기도" value={a.popularity_score ? `${a.popularity_score} / 50 ${popularityLabel(a.popularity_score)}` : "—"} />
+            </div>
+            <Card title="투자자별 수급" right={<span className="text-xs text-muted">최근 5일</span>}>
+              <InvestorFlow assetId={a.id} />
+            </Card>
+
+            <Card title="채널 공개 지표" right={<span className="text-xs text-muted">{a.is_demo ? "데모 공급자 생성값" : "YouTube Data API 공개 통계"}</span>}>
+              <ChannelGrowth assetId={a.id} fallback={{ subscribers: latest?.subscriber_count ?? null, views: latest?.view_count ?? null }} />
+              <p className="mt-3 text-xs text-muted">변화량은 2분마다 모은 기록과 일별 기록으로 계산해요. 기록이 기간보다 짧으면 있는 기록의 기간 기준으로 보여 줘요. YouTube는 구독자 수를 앞 3자리까지만 반올림해 공개해서, 구독자 변화는 계단식으로 보일 수 있어요. 데이터 품질: {a.channel.data_quality_status}</p>
+            </Card>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <Card title="시장 이벤트 (검증된 데이터 기반)">
+                {!events.data?.length ? <Empty>이벤트 없음</Empty> : (
+                  <ul className="space-y-2 text-sm">
+                    {events.data.slice(0, 8).map((e) => (
+                      <li key={e.id} className="flex items-center justify-between gap-2">
+                        <span>{e.event_score > 0 ? "▲" : "▼"} {EVENT_LABEL[e.event_type] ?? e.event_type}</span>
+                        <span className={`text-xs ${e.active ? "text-text" : "text-muted line-through"}`}>{e.active ? "반영 중" : "만료"} · {dateTime(e.observed_at)}</span>
+                      </li>
                     ))}
-                  </tbody>
-                </table>
-              )}
-            </Card>
+                  </ul>
+                )}
+              </Card>
+              <Card title="일일 가격 산정 내역">
+                {!updates.data?.length ? <Empty>아직 산정 기록이 없습니다</Empty> : (
+                  <table className="table text-xs">
+                    <thead><tr><th>날짜</th><th className="num">이전 → 신규</th><th className="num">변동</th><th>상태</th></tr></thead>
+                    <tbody>
+                      {updates.data.slice(0, 7).map((u) => (
+                        <tr key={u.effective_date} title={`실적 ${u.fundamental_return ?? "-"} / 수급 ${u.flow_return ?? "-"} / 심리 ${u.sentiment_return ?? "-"}`}>
+                          <td>{u.effective_date}</td>
+                          <td className="num">{credits(u.old_price)} → {credits(u.new_price)}</td>
+                          <td className="num">{u.daily_return ? pct(Number(u.daily_return) * 100) : "—"}</td>
+                          <td>{u.status === "applied" ? "적용" : u.status === "skipped" ? "보류(데이터)" : "실패·유지"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </Card>
+            </div>
           </div>
         </div>
 
-        <div className="space-y-4">
-          <Card className="scroll-mt-20" id="order-card" title={
+        <div className={`${tab === "info" && !sheet ? "hidden" : ""} space-y-4 lg:block`}>
+          {sheet && <div className="fixed inset-0 z-40 bg-black/60 lg:hidden" onClick={() => setSheet(false)} aria-hidden />}
+          <Card id="order-card" className={`${sheet ? "fixed inset-x-0 bottom-0 z-50 max-h-[88vh] overflow-y-auto rounded-b-none pb-[env(safe-area-inset-bottom)]" : "hidden"} lg:static lg:z-auto lg:block lg:max-h-none lg:overflow-visible lg:rounded-b-3xl lg:pb-0`}
+            right={<button className="rounded-full px-2 text-xl text-muted lg:hidden" onClick={() => setSheet(false)} aria-label="주문창 닫기">✕</button>}
+            title={
             <div id="order" className="flex gap-1">
               <button onClick={() => setPanel("order")} className={`rounded-full px-2 py-0.5 ${panel === "order" ? "bg-panel2" : "text-muted"}`}>주문</button>
               <button onClick={() => setPanel("auto")} className={`rounded-full px-2 py-0.5 ${panel === "auto" ? "bg-panel2" : "text-muted"}`}>자동 매매</button>
@@ -224,36 +248,51 @@ export default function AssetPage() {
             )}
             </>}
           </Card>
-          <Card title="호가창"><OrderBookView book={book.data} onPick={(p) => { setPicked(p); setPanel("order"); document.getElementById("order")?.scrollIntoView({ behavior: "smooth", block: "start" }); }}
-            currentPrice={a.current_price} previousPrice={a.previous_price} /></Card>
-          <Card title={`💬 ${a.symbol} 종목방`}><ChatBox room={`asset:${a.id}`} height="h-64" /></Card>
-          <Card title="최근 체결">
-            {!trades.data?.length ? <Empty>체결 없음</Empty> : (
-              <table className="table text-xs">
-                <thead><tr><th>시각</th><th className="num">가격</th><th className="num">수량</th></tr></thead>
-                <tbody>
-                  {trades.data.map((t) => (
-                    <tr key={t.id}>
-                      <td className="text-muted">{new Date(t.executed_at).toLocaleTimeString("ko-KR")}</td>
-                      <td className={`num ${t.taker_side === "buy" ? "text-up" : "text-down"}`}>{t.taker_side === "buy" ? "▲" : "▼"} {credits(t.execution_price)}</td>
-                      <td className="num">{credits(t.quantity)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          <div className={`${tabCls("book")} space-y-4`}>
+            <Card title="호가창"><OrderBookView book={book.data} onPick={(p) => { setPicked(p); openOrder(); document.getElementById("order")?.scrollIntoView({ behavior: "smooth", block: "start" }); }}
+              currentPrice={a.current_price} previousPrice={a.previous_price} /></Card>
+            {user && (
+              <Card title="내 주문 (이 종목)">
+                <MyOrders orders={orders.data ?? []} currentPrice={a.current_price} onChange={refresh} />
+              </Card>
             )}
-          </Card>
-          {user && (
-            <Card title="내 주문 (이 종목)">
-              <MyOrders orders={orders.data ?? []} currentPrice={a.current_price} onChange={refresh} />
+          </div>
+          <div className={tabCls("chart")}>
+            <Card title="최근 체결">
+              {!trades.data?.length ? <Empty>체결 없음</Empty> : (
+                <table className="table text-xs">
+                  <thead><tr><th>시각</th><th className="num">가격</th><th className="num">수량</th></tr></thead>
+                  <tbody>
+                    {trades.data.map((t) => (
+                      <tr key={t.id}>
+                        <td className="text-muted">{new Date(t.executed_at).toLocaleTimeString("ko-KR")}</td>
+                        <td className={`num ${t.taker_side === "buy" ? "text-up" : "text-down"}`}>{t.taker_side === "buy" ? "▲" : "▼"} {credits(t.execution_price)}</td>
+                        <td className="num">{credits(t.quantity)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </Card>
-          )}
+          </div>
+          <div className={tabCls("talk")}>
+            <Card title={`💬 ${a.symbol} 종목방`}><ChatBox room={`asset:${a.id}`} height="h-[55vh] lg:h-64" /></Card>
+          </div>
         </div>
       </div>
+
+      {/* Toss-style action bar: always within thumb reach, above the bottom menu */}
+      {!sheet && (
+        <div className="fixed inset-x-0 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-30 flex gap-2 bg-gradient-to-t from-bg via-bg/90 to-transparent px-4 pb-2 pt-4 lg:hidden">
+          <button onClick={() => openOrder("sell")} disabled={!held && !!user}
+            className="flex-1 rounded-2xl bg-down py-3.5 text-base font-bold text-white shadow-lg disabled:bg-panel2 disabled:text-muted">매도</button>
+          <button onClick={() => openOrder("buy")}
+            className="flex-1 rounded-2xl bg-up py-3.5 text-base font-bold text-white shadow-lg">매수</button>
+        </div>
+      )}
     </div>
   );
 }
-
 
 function Metric({ label, value }: { label: string; value: string }) {
   return (

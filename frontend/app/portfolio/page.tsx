@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
-import { Card, DemoBadge, Empty, ErrorBox, LoginPrompt, PnL, Stat } from "@/components/ui";
+import { Card, DemoBadge, Empty, ErrorBox, LoginPrompt, PnL } from "@/components/ui";
 import { api, ApiError, type Account, type LedgerEntry, type MyTrade, type Order, type Position } from "@/lib/api";
 import { credits, dateTime, orderStatusLabel, reasonLabel, signed } from "@/lib/format";
 import { useApi } from "@/lib/hooks";
@@ -42,25 +42,61 @@ export default function Portfolio() {
 
   return (
     <div className="space-y-4">
-      {a && (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <Stat label="총자산 (평가)" value={credits(a.total_equity)} />
-          <Stat label="현금 (예약 포함)" value={credits(a.cash_balance)} sub={<span className="text-muted">가용 {credits(a.available_cash)} · 예약 {credits(a.reserved_cash)}</span>} />
-          <Stat label="실현 손익" value={<PnL value={a.realized_pnl} />} />
-          <Stat label="미실현 손익" value={<PnL value={a.unrealized_pnl} />} sub={<span className="text-muted">평가 이익은 현금이 아닙니다</span>} />
-        </div>
-      )}
+      {a && (() => {
+        const stocks = a.total_equity - a.cash_balance;
+        const unreal = Number(a.unrealized_pnl);
+        const cost = stocks - unreal;
+        return (
+          <section className="rounded-3xl bg-panel p-5">
+            <div className="text-sm text-muted">총자산</div>
+            <div className="mt-1 text-3xl font-extrabold tabular-nums">{credits(a.total_equity)}원</div>
+            <div className="mt-1 text-sm">
+              평가손익 <PnL value={unreal} />
+              {cost > 0 && <span className={unreal > 0 ? "text-up" : unreal < 0 ? "text-down" : "text-muted"}> ({unreal > 0 ? "+" : ""}{(unreal / cost * 100).toFixed(2)}%)</span>}
+            </div>
+            <dl className="mt-4 space-y-2 rounded-2xl bg-panel2 p-4 text-sm">
+              <div className="flex justify-between"><dt className="text-muted">주식</dt><dd className="font-semibold tabular-nums">{credits(stocks)}원</dd></div>
+              <div className="flex justify-between"><dt className="text-muted">현금</dt><dd className="font-semibold tabular-nums">{credits(a.cash_balance)}원</dd></div>
+              <div className="flex justify-between"><dt className="text-muted">주문 가능</dt><dd className="tabular-nums">{credits(a.available_cash)}원{a.reserved_cash > 0 && <span className="text-muted"> · 예약 {credits(a.reserved_cash)}</span>}</dd></div>
+              <div className="flex justify-between"><dt className="text-muted">실현 손익 (누적)</dt><dd><PnL value={a.realized_pnl} /></dd></div>
+            </dl>
+          </section>
+        );
+      })()}
       <ErrorBox error={account.error ?? msg} />
-      <div className="flex flex-wrap gap-1">
-        {([["positions", "보유 종목"], ["orders", "주문"], ["trades", "체결 내역"], ["ledger", "원장"], ["account", "계정·이의제기"]] as const).map(([k, l]) => (
-          <button key={k} onClick={() => setTab(k)} className={`rounded-full px-3 py-1.5 text-sm ${tab === k ? "bg-panel2 text-text" : "text-muted"}`}>{l}</button>
+      <div className="-mx-4 flex gap-1 overflow-x-auto px-4 pb-1" role="tablist">
+        {([["positions", "보유 종목"], ["orders", "주문"], ["trades", "체결 내역"], ["ledger", "원장"], ["account", "계정"]] as const).map(([k, l]) => (
+          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+            className={`shrink-0 rounded-full px-3.5 py-1.5 text-sm font-semibold ${tab === k ? "bg-text text-bg" : "bg-panel2 text-muted"}`}>{l}</button>
         ))}
       </div>
 
       {tab === "positions" && (
         <Card title="보유 종목">
-          {!positions.data?.length ? <Empty>보유 종목이 없습니다. <Link href="/assets" className="underline">종목 보기</Link></Empty> : (
-            <div className="-mx-4 overflow-x-auto px-4"><table className="table">
+          {!positions.data?.length ? <Empty>보유 종목이 없습니다. <Link href="/assets" className="underline">종목 보기</Link></Empty> : (<>
+            <ul className="divide-y divide-line lg:hidden">
+              {positions.data.map((p) => {
+                const u = Number(p.unrealized_pnl);
+                const base = p.market_value - u;
+                return (
+                  <li key={p.asset_id}>
+                    <Link href={`/assets/${p.asset_id}`} className="flex items-center gap-3 py-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-semibold">{p.title.replace(/^\[DEMO\]\s*/, "")}</div>
+                        <div className="text-xs text-muted">{credits(p.quantity)}주 · 평균 {credits(p.average_cost)}{p.reserved_quantity > 0 && ` · 예약 ${p.reserved_quantity}`}</div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <div className="font-bold tabular-nums">{credits(p.market_value)}원</div>
+                        <div className={`text-xs tabular-nums ${u > 0 ? "text-up" : u < 0 ? "text-down" : "text-muted"}`}>
+                          {u > 0 ? "+" : ""}{credits(u)} ({base > 0 ? `${u > 0 ? "+" : ""}${(u / base * 100).toFixed(2)}%` : "—"})
+                        </div>
+                      </div>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="hidden overflow-x-auto lg:block"><table className="table">
               <thead><tr><th>종목</th><th className="num">수량</th><th className="num">평균 매입가</th><th className="num">현재가</th><th className="num">평가액</th><th className="num">미실현</th><th className="num">실현</th></tr></thead>
               <tbody>{positions.data.map((p) => (
                 <tr key={p.asset_id}>
@@ -74,7 +110,7 @@ export default function Portfolio() {
                 </tr>))}
               </tbody>
             </table></div>
-          )}
+          </>)}
         </Card>
       )}
 

@@ -93,11 +93,17 @@ export function prefetch(paths: string[]) {
 }
 
 /** GET a resource, optionally polling. Returns {data, error, loading, reload}. */
+// The server renders without the browser's cache, so the first (hydrating) render must not use
+// it either or React throws the page away and redraws it; after that, cached data shows at once.
+let hydrated = false;
+
 export function useApi<T>(path: string | null, pollMs?: number) {
   restore();
-  const [data, setData] = useState<T | null>(() => (path ? (cache.get(path) as T | undefined) ?? null : null));
+  const useCache = hydrated && !!path;
+  const [data, setData] = useState<T | null>(() => (useCache ? (cache.get(path!) as T | undefined) ?? null : null));
   const [error, setError] = useState<unknown>(null);
-  const [loading, setLoading] = useState<boolean>(!!path && !cache.has(path));
+  const [loading, setLoading] = useState<boolean>(!!path && !(useCache && cache.has(path!)));
+  useEffect(() => { hydrated = true; }, []);
   const alive = useRef(true);
 
   // fresh=true (after the user changed something) never reuses a request started earlier.
