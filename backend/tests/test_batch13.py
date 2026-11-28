@@ -35,7 +35,8 @@ def test_new_crowds_get_a_starting_block_and_trade_both_ways(db, asset):
     ids = [u.id for u in users if bots.BY_NAME[u.username].kind in bots.CROWD_KINDS]
     holders = db.execute(select(Position.user_id).where(Position.asset_id == asset, Position.user_id.in_(ids),
                                                         Position.quantity > 0)).scalars().all()
-    assert len(holders) >= len(ids) // 2  # 공모 배정: they start with shares, so they can sell too
+    kinds_holding = {bots.BY_NAME[u.username].kind for u in users if u.id in set(holders)}
+    assert kinds_holding == set(bots.CROWD_KINDS)  # 공모 배정: every crowd has a holder, so it can sell too
     # holding cap: nobody holds more than twice its starting block
     price = db.get(MarketAsset, asset).current_price
     for uid, qty in db.execute(select(Position.user_id, Position.quantity).where(

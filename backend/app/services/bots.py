@@ -634,8 +634,11 @@ def _allocate(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], hel
     every sell finds nobody holding shares, only buys go through, and the price is pushed up."""
     from app.services.orders import cancel_order
 
-    candidates = [(k, b) for k, group in crowd.items() if k != "whale" for b in group
-                  if held.get((b.id, asset.id), 0) <= 0 and (b.id, asset.id) not in _allocated]
+    # one holder per kind is enough for that crowd to be able to sell (each block costs two
+    # full orders, so handing one to every bot would keep the heartbeat slow for hours)
+    candidates = [(k, b) for k, group in crowd.items() if k != "whale"
+                  and not any(held.get((x.id, asset.id), 0) > 0 for x in group)
+                  for b in group if (b.id, asset.id) not in _allocated]
     if not candidates:
         return
     kind, bot = _sysrand.choice(candidates)
