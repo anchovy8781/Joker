@@ -5,6 +5,7 @@ from datetime import timedelta
 from sqlalchemy import select
 
 from app.models import Channel, ChannelSample, MarketAsset, Order
+from app.config import get_settings
 from app.security import utcnow
 from app.services import reconciliation
 
@@ -157,7 +158,7 @@ def test_spoof_bid_is_placed_then_withdrawn_and_shakeout_dumps(db, asset, monkey
     assert reconciliation.reconcile(db).status == "ok"
 
 
-def test_bot_league_rewards_winners_and_desks_learn(make_user, make_admin, db, asset):
+def test_bot_league_rewards_winners_and_desks_learn(make_user, make_admin, db, asset, monkeypatch):
     import random as _r
     from datetime import UTC, datetime
 
@@ -199,6 +200,8 @@ def test_bot_league_rewards_winners_and_desks_learn(make_user, make_admin, db, a
     row = next(r for r in table["bots"] if r["name"] == winner.username)
     assert row["rewards"] > 0 and row["podiums"] == 1
     # desks keep trading on the tape with their learned views; books still balance
+    # (the doubled price would start a VI and pause the tape: not what this checks)
+    monkeypatch.setattr(get_settings(), "vi_enabled", False)
     for i in range(20):
         bots.tape_tick(db, [asset], now=now + timedelta(minutes=80, seconds=4 * i), rng=_r.Random(i))
     assert any(k[1] == "기관_연기금" or k[1].startswith("외국인") or k[1].startswith("기관") for k in bots._desks)
