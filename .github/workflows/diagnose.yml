@@ -10,11 +10,26 @@ jobs:
       - name: Probe public endpoints
         run: |
           BASE=https://youtube-exchange-q5e4.onrender.com
-          for i in 1 2 3; do
-            for p in /healthz /api/ping /api/market/hours /api/assets /api/system/status; do
-              out=$(curl -sS -m 60 -o /tmp/body -w "%{http_code} %{time_total}s" "$BASE$p" 2>&1) || true
-              echo "[$i] $p -> $out"
-              head -c 600 /tmp/body 2>/dev/null || true; echo; rm -f /tmp/body
-            done
-            sleep 20
+          for p in /healthz /api/ping /api/market/hours /api/system/status; do
+            out=$(curl -sS -m 60 -o /tmp/body -w "%{http_code} %{time_total}s" "$BASE$p" 2>&1) || true
+            echo "$p -> $out"; head -c 1500 /tmp/body 2>/dev/null || true; echo; rm -f /tmp/body
           done
+      - name: Stocks and their status
+        run: |
+          curl -sS -m 60 https://youtube-exchange-q5e4.onrender.com/api/assets -o assets.json || true
+          jq -r '.[] | [.id, .symbol, .channel.title, .trading_status, (.halt_reason // "-"), .freshness.status, .current_price, (.vi_until // "-")] | @tsv' assets.json || head -c 800 assets.json
+      - name: Every page's API, per stock (non-200 only)
+        run: |
+          BASE=https://youtube-exchange-q5e4.onrender.com
+          bad=0
+          for p in /api/rankings?metric=turnover /api/rankings?metric=gainers /api/rankings/expert-picks?days=7 /api/leaderboard /api/market/summary /api/announcements /api/listing-requests/status; do
+            code=$(curl -sS -m 60 -o /tmp/b -w "%{http_code}" "$BASE$p" || echo 000)
+            [ "$code" = 200 ] || { echo "$p -> $code"; head -c 400 /tmp/b; echo; bad=$((bad+1)); }
+          done
+          for id in $(jq -r '.[].id' assets.json 2>/dev/null); do
+            for p in "" /orderbook /trades /live /flows /growth "/history?interval=1d" "/history?interval=1m&limit=120" "/history?interval=5s&limit=120" /volume-profile /metrics; do
+              code=$(curl -sS -m 60 -o /tmp/b -w "%{http_code} %{time_total}s" "$BASE/api/assets/$id$p" || echo 000)
+              case "$code" in 200*) ;; *) echo "/api/assets/$id$p -> $code"; head -c 400 /tmp/b; echo; bad=$((bad+1));; esac
+            done
+          done
+          echo "non-200 responses: $bad"
