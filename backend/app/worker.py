@@ -69,7 +69,11 @@ def _requote(db, payload):
     ).scalars().all()
     placed = 0
     for aid in ids:
+        # One transaction per stock: holding one stock's lock (and the market maker's account)
+        # while waiting for the next one deadlocked with the heartbeat, which locks them in
+        # the other order.
         placed += requote_market_maker(db, aid)["placed"]
+        db.commit()
     return {"assets": len(ids), "orders_placed": placed}
 
 

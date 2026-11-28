@@ -77,10 +77,26 @@ PERSONAS: list[Persona] = [
     Persona("외국인_글로벌펀드", "foreign", 400_000_000, 0.3),
     Persona("외국인_헤지펀드", "foreign", 200_000_000, 0.3),
     Persona("외국인_패시브", "foreign", 300_000_000, 0.3),
+    # Heartbeat crowds that react to what the chart just did (see crowd_orders) — they turn
+    # moves into trends: breakouts get chased, drops get panic-sold, dips get bought.
+    *[Persona(n, "scalper", 15_000_000, 0.3) for n in ("단타_스캘퍼", "단타_1분봉", "단타_호가창", "단타_틱매매")],
+    *[Persona(n, "breakout", 40_000_000, 0.3) for n in ("돌파_신고가", "돌파_거래량", "돌파_박스탈출")],
+    *[Persona(n, "fomo", 20_000_000, 0.3) for n in ("추격_불타기", "추격_가즈아", "추격_상따")],
+    *[Persona(n, "panic", 20_000_000, 0.3) for n in ("손절_칼손절", "손절_공포매도", "손절_멘붕")],
+    *[Persona(n, "dip_buyer", 30_000_000, 0.3) for n in ("저점_물타기", "저점_바닥잡이", "저점_분할매수")],
+    *[Persona(n, "swing", 60_000_000, 0.3) for n in ("스윙_파동", "스윙_추세", "스윙_일주일")],
+    *[Persona(n, "quant", 200_000_000, 0.3) for n in ("퀀트_추세알고", "퀀트_통계차익", "퀀트_모멘텀")],
+    *[Persona(n, "fandom", 15_000_000, 0.3) for n in ("팬덤_구독자", "팬덤_찐팬", "팬덤_덕질")],
+    *[Persona(n, "newbie", 8_000_000, 0.3) for n in ("주린이_첫투자", "주린이_뉴스보고", "주린이_친구따라", "주린이_영상보고")],
+    *[Persona(n, "profit", 30_000_000, 0.3) for n in ("익절_수익실현", "익절_반익절", "익절_목표가")],
+    *[Persona(n, "noise", 25_000_000, 0.3) for n in ("개미_출근길", "개미_주말", "개미_야근")],
 ]
+CROWD_KINDS = ("scalper", "breakout", "fomo", "panic", "dip_buyer", "swing", "quant", "fandom", "newbie", "profit")
 # Who counts as whom in the investor-flow (수급) table.
 FLOW_GROUP = {"noise": "개인", "momentum": "개인", "contrarian": "개인", "institution": "기관", "buffett": "기관",
-              "munger": "기관", "goldman": "기관", "foreign": "외국인", "whale": "세력"}
+              "munger": "기관", "goldman": "기관", "foreign": "외국인", "whale": "세력",
+              "scalper": "개인", "breakout": "개인", "fomo": "개인", "panic": "개인", "dip_buyer": "개인",
+              "swing": "개인", "fandom": "개인", "newbie": "개인", "profit": "개인", "quant": "기관"}
 BY_NAME = {p.username: p for p in PERSONAS}
 _centres: dict[int, int] = {}  # price at the last market-maker requote, per asset
 
@@ -278,23 +294,114 @@ def tape_orders(asset: MarketAsset, fair: int, rng: random.Random, now: datetime
     m = _mood(asset, now)
     price = max(1, asset.current_price)
     gap = (fair - price) / price
+    # fair value only matters once the price is far from it (a light pull, never a box)
+    gap = gap - 0.08 if gap > 0.08 else gap + 0.08 if gap < -0.08 else 0.0
     if m["pattern"] is not None:
         target, slope = _path_at(m)
         lean = max(-0.38, min(0.38, (target - price) / max(1.0, m["amp"]) * 0.6 * m["adherence"]))
         busy = 0.10 + 0.05 * min(4.0, abs(slope) * m["speed"])
     else:
         lean, busy = m["drift"], 0.12
-    lean += m["shock"]
+    lean += m["shock"] + _regime_drift(asset, now)
     n = 1 + sum(rng.random() < min(0.65, busy * m["vol"]) for _ in range(2))  # bursts when volatile
     out = []
     for _ in range(n):
-        p_buy = 0.5 + lean + max(-0.04, min(0.04, gap * 2)) + rng.gauss(0, 0.1)
+        p_buy = 0.5 + lean + max(-0.02, min(0.02, gap)) + rng.gauss(0, 0.1)
         side = "buy" if rng.random() < max(0.06, min(0.94, p_buy)) else "sell"
         value = get_settings().mm_level_value * rng.lognormvariate(-0.5, 0.8) * m["vol"] ** 0.5
         if rng.random() < 0.01:  # an occasional block trade
             value *= rng.uniform(2, 4)
         out.append((side, value))
     return out
+
+
+# Longer trends: per stock, a direction that lasts one to eight hours (sometimes a strong
+# one), tilted by how the channel is doing right now (views and subscriber pace). On top of the
+# minute-scale moods this lets prices actually go somewhere over a day instead of chopping
+# around the same level.
+_trends: dict[int, dict] = {}
+
+
+def _regime_drift(asset: MarketAsset, now: datetime) -> float:
+    t = _trends.get(asset.id)
+    if t is None or now >= t["end"]:
+        detail = asset.intraday_detail or {}
+        # a growing channel leans its trends up a little (±0.009 at most: a lean of 0.06 already
+        # lifts a price ~15% in an hour, so this must stay a hint, not a one-way street)
+        tilt = ((detail.get("yt_bps") or 0) + (detail.get("subs_bps") or 0)) / 40_000
+        strong = _sysrand.random() < 0.2
+        drift = _sysrand.gauss(0, 0.05 if strong else 0.02) + tilt
+        t = {"drift": max(-0.08, min(0.08, drift)), "end": now + timedelta(hours=_sysrand.uniform(1, 8))}
+        _trends[asset.id] = t
+    return t["drift"]
+
+
+def _ret(asset_id: int, price: int, now: datetime, seconds: float) -> float:
+    """Return over roughly the last `seconds`, from the heartbeat's own price memory."""
+    h = _hist.get(asset_id)
+    if not h:
+        return 0.0
+    then = next((p for t, p in h if now - t <= timedelta(seconds=seconds)), h[-1][1])
+    return (price - then) / then if then else 0.0
+
+
+def _range(asset_id: int, now: datetime, seconds: float) -> tuple[int, int] | None:
+    h = _hist.get(asset_id)
+    pts = [p for t, p in h if now - t <= timedelta(seconds=seconds)] if h else []
+    return (min(pts), max(pts)) if len(pts) >= 6 else None
+
+
+def crowd_orders(asset: MarketAsset, rng: random.Random, now: datetime) -> list[tuple[str, str, float]]:
+    """This tick's (kind, side, value) from the crowds that trade on what the chart just did.
+    Together they make moves feed on themselves for a while (breakouts chased, drops panic-sold)
+    and then exhaust (dips bought, scalpers taking the other side)."""
+    level = get_settings().mm_level_value
+    price = max(1, asset.current_price)
+    r1, r10, r60 = (_ret(asset.id, price, now, s) for s in (60, 600, 3600))
+    rng30 = _range(asset.id, now, 1800)
+    trend = _regime_drift(asset, now)
+    yt = (asset.intraday_detail or {}).get("yt_bps") or 0
+    out: list[tuple[str, str, float]] = []
+
+    def act(kind: str, p: float, side: str, size: float) -> None:
+        if rng.random() < p:
+            out.append((kind, side, level * size * rng.lognormvariate(0, 0.5)))
+
+    if abs(r1) > 0.001:  # 단타: rides the last minute, small and often
+        act("scalper", 0.25, "buy" if r1 > 0 else "sell", 0.4)
+    if rng30 and rng30[1] > rng30[0]:
+        lo, hi = rng30
+        if price >= hi and r10 > 0:  # 돌파: new 30-minute high
+            act("breakout", 0.4, "buy", 1.1)
+        elif price <= lo and r10 < 0:  # 이탈: new 30-minute low
+            act("breakout", 0.4, "sell", 1.1)
+    # 추격매수 / 손절: a sharp ten-minute move pulls in (or shakes out) a few more, but the
+    # chase fades as the move gets old (r60 already large), so it cannot run away by itself.
+    fade = max(0.0, 1 - abs(r60) / 0.06)
+    if r10 > 0.02:
+        act("fomo", min(0.3, r10 * 8) * fade, "buy", 0.6 + r10 * 10)
+    if r10 < -0.02:
+        act("panic", min(0.3, -r10 * 8) * fade, "sell", 0.6 - r10 * 10)
+    # Every crowd trades both ways, or it would just soak up shares and lift every price.
+    if r60 < -0.03:  # 저점매수: down a lot over the hour ...
+        act("dip_buyer", 0.25, "buy", 1.5)
+    elif r60 > 0.02:  # ... and sold into the bounce
+        act("dip_buyer", 0.2, "sell", 1.5)
+    if r60 > 0.04:  # 익절: up a lot over the hour, take the profit (what ends a rally) ...
+        act("profit", min(0.5, r60 * 8), "sell", 1.0 + r60 * 20)
+    elif r60 < -0.02:  # ... and back in after a pullback
+        act("profit", 0.2, "buy", 1.0)
+    if abs(trend) > 0.02:  # 스윙: with the hours-long trend
+        act("swing", 0.12, "buy" if trend > 0 else "sell", 2.0)
+    signal = math.tanh(r60 * 30) * 0.7 + math.tanh(trend * 15) * 0.3  # 퀀트: trend score
+    if abs(signal) > 0.25:
+        act("quant", 0.15, "buy" if signal > 0 else "sell", 2.5 * abs(signal))
+    if abs(yt) > 30:  # 팬덤: the channel itself is hot (or cooling)
+        act("fandom", 0.12, "buy" if yt > 0 else "sell", 0.6)
+    if rng.random() < 0.12:  # 주린이: buys what went up, sells what went down
+        side = "buy" if r10 > 0 or (r10 == 0 and rng.random() < 0.5) else "sell"
+        act("newbie", 1.0, side, 0.5)
+    return out[:3]
 
 
 def _ret_10m(db: Session, asset_id: int, now: datetime) -> float:
@@ -341,8 +448,8 @@ def _decide(p: Persona, rng: random.Random, asset: MarketAsset, ctx: dict, held:
         if abs(gap) >= 0.006:  # arbitrage back toward fair value
             return ("sell" if gap > 0 else "buy"), rng.uniform(800_000, 3_000_000)
         return rng.choice(("buy", "sell")), rng.uniform(300_000, 1_000_000)  # two-sided flow
-    if p.kind in ("institution", "foreign"):
-        return None  # these desks trade on the heartbeat (see desk_orders)
+    if p.kind in ("institution", "foreign") or p.kind in CROWD_KINDS:
+        return None  # these trade on the heartbeat (see desk_orders and crowd_orders)
     phase, strength = ctx["whale"]
     if phase is None:
         return (rng.choice(("buy", "sell")), rng.uniform(100_000, 500_000)) if rng.random() < 0.3 else None
@@ -480,7 +587,9 @@ def _signal(asset: MarketAsset, strategy: str, now: datetime) -> float:
         return x if strategy == "trend" else -x
     if strategy == "value":
         fair = max(1, intraday.fair_price(asset))
-        return math.tanh((fair - asset.current_price) / fair * 25)
+        gap = (fair - asset.current_price) / fair
+        gap = gap - 0.05 if gap > 0.05 else gap + 0.05 if gap < -0.05 else 0.0  # cheap/dear only past ±5%
+        return math.tanh(gap * 15)
     return math.tanh(_whale_flow.get(asset.id, 0.0) * 0.4)
 
 
@@ -507,6 +616,50 @@ def _minute_ago(asset_id: int, now: datetime) -> int | None:
     """The price about a minute ago, from the heartbeat's own memory (동적 VI reference)."""
     h = _hist.get(asset_id)
     return next((p for t, p in h if now - t <= timedelta(seconds=70)), None) if h else None
+
+
+_allocated: set[tuple[int, int]] = set()
+_sell_debt: dict[tuple[int, str], float] = {}  # sell value that found no shares, per (stock, kind)
+ALLOCATION_LEVELS = {"institution": 12, "foreign": 10, "quant": 6, "swing": 4, "breakout": 3, "dip_buyer": 3}
+
+
+def _allocation_shares(kind: str, price: int) -> int:
+    return max(1, int(get_settings().mm_level_value * ALLOCATION_LEVELS.get(kind, 2) // max(1, price)))
+
+
+def _allocate(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], held: dict, cash: dict) -> None:
+    """공모 배정: a bot with no shares of a stock buys a starting block from the market maker at
+    the current price (a real trade, so the books stay exact). Without it, early in a stock's life
+    every sell finds nobody holding shares, only buys go through, and the price is pushed up."""
+    from app.services.orders import cancel_order
+
+    candidates = [(k, b) for k, group in crowd.items() if k != "whale" for b in group
+                  if held.get((b.id, asset.id), 0) <= 0 and (b.id, asset.id) not in _allocated]
+    if not candidates:
+        return
+    kind, bot = _sysrand.choice(candidates)
+    _allocated.add((bot.id, asset.id))
+    price = krx.ceil_tick(max(1, asset.current_price))
+    qty = _allocation_shares(kind, price)
+    qty = min(qty, max(0, cash.get(bot.id, 0) // (price * 2)), get_settings().max_order_quantity)
+    mm = get_market_maker(db)
+    pos = db.get(Position, (mm.id, asset.id))
+    if qty <= 0 or pos is None or pos.quantity - pos.reserved_quantity < qty:
+        return
+    try:
+        with db.begin_nested():
+            ask = place_order(db, mm, OrderRequest(asset.id, "sell", "limit", qty, price, f"mm:alloc:{uuid.uuid4().hex}")).order
+            bid = place_order(db, bot, OrderRequest(asset.id, "buy", "limit", qty, price, f"bot:alloc:{uuid.uuid4().hex}")).order
+            for o, who in ((bid, bot), (ask, mm)):  # nothing of the allocation stays on the book
+                if o.status in ("open", "partially_filled"):
+                    cancel_order(db, who, o.id, reason="BOT_ALLOCATION_DONE")
+            got = bid.quantity - bid.remaining_quantity
+        db.commit()
+    except AppError:
+        db.rollback()
+        return
+    held[(bot.id, asset.id)] = held.get((bot.id, asset.id), 0) + got
+    cash[bot.id] = cash.get(bot.id, 0) - got * price
 
 
 def _pick(group: list[User], rng: random.Random) -> User:
@@ -598,6 +751,8 @@ def _tape_asset(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], r
             _maybe_requote(db, locked, now, True, True, steps=0)
         return 0
     _spoof(db, asset, crowd.get("whale", []), now)
+    for _ in range(4):  # a few starting blocks per tick until everyone holds some
+        _allocate(db, asset, crowd, held, cash)
     price = max(1, asset.current_price)
     h = _hist.setdefault(asset.id, deque(maxlen=400))
     if not h or now - h[-1][0] >= timedelta(seconds=10):
@@ -605,26 +760,55 @@ def _tape_asset(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], r
     _whale_flow[asset.id] = _whale_flow.get(asset.id, 0.0) * 0.97
     flow = [("noise", side, value) for side, value in tape_orders(asset, intraday.fair_price(asset), rng, now)[:max_orders]]
     flow += desk_orders(asset, rng, now, crowd)
+    flow += crowd_orders(asset, rng, now)
+    flow = flow[:max_orders + 3]  # each order is a database round trip: keep a tick short
     for kind, side, value, *chosen in flow:
         group = crowd.get(kind) or []
         if not group:
             continue
         desk = chosen[0] if chosen else None
+        # Bots can always find cash to buy (refills) but can sell only the shares they hold. Any
+        # sell value that finds no shares — skipped, or cut down to a small holding — is kept as
+        # a debt that the group's next buys on this stock give up, so the tape stays balanced
+        # (otherwise prices ratchet up: about 15% a session in simulation).
+        debt_key = (asset.id, kind)
+        if side == "buy" and _sell_debt.get(debt_key, 0) > 0:
+            cut = min(_sell_debt[debt_key], value)
+            _sell_debt[debt_key] -= cut
+            value -= cut
+            if value < price:
+                continue
         if desk is not None:  # a desk acts on its own view: it sells only what it holds
             if side == "sell" and held.get((desk.id, asset.id), 0) <= 0:
+                _sell_debt[debt_key] = _sell_debt.get(debt_key, 0) + value
                 continue
             bot = desk
         else:
-            # A sell comes from someone who actually holds shares, so selling pressure is real.
+            # A sell comes from someone who actually holds shares (the bigger the holding, the
+            # likelier), so selling pressure is real.
             sellers = [b for b in group if held.get((b.id, asset.id), 0) > 0]
             if side == "sell" and not sellers:
-                if kind == "whale":
-                    continue  # nothing to dump yet
-                side = "buy"
-            bot = _pick(sellers, rng) if side == "sell" else _pick(group, rng)
+                _sell_debt[debt_key] = _sell_debt.get(debt_key, 0) + value
+                continue  # nothing to sell (no short selling)
+            if side == "sell":
+                bot = rng.choices(sellers, weights=[held[(b.id, asset.id)] * bot_league.conviction(b.username)
+                                                    for b in sellers])[0]
+            else:
+                bot = _pick(group, rng)
         if side == "sell":
-            qty = min(held[(bot.id, asset.id)], max(1, int(value // price)))
+            want = max(1, int(value // price))
+            qty = min(held[(bot.id, asset.id)], want)
+            if qty < want:
+                _sell_debt[debt_key] = _sell_debt.get(debt_key, 0) + (want - qty) * price
         else:
+            # Holding cap: a bot holds at most twice its starting block of a stock, so it can buy
+            # about as much as it can sell. With unlimited buying (cash and refills) but selling
+            # capped by holdings, every rally ran on while every selloff stalled.
+            if kind != "whale":
+                room = 2 * _allocation_shares(kind, price) - held.get((bot.id, asset.id), 0)
+                if room <= 0:
+                    continue
+                value = min(value, room * price)
             if cash.get(bot.id, 0) < get_settings().mm_level_value:
                 _refill(db, bot, BY_NAME[bot.username], now)
                 db.commit()
@@ -689,7 +873,7 @@ def tape_tick(db: Session, hot: list[int], now: datetime | None = None, rng: ran
     k = min(len(others), max(1, get_settings().bot_tape_rotation))
     turn = [others[(_tape_cursor + j) % len(others)] for j in range(k)] if others else []
     _tape_cursor = (_tape_cursor + k) % max(1, len(others))
-    kinds = ("noise", "institution", "foreign", "whale")
+    kinds = ("noise", "institution", "foreign", "whale", *CROWD_KINDS)
     crowd: dict[str, list[User]] = {k: [] for k in kinds}
     for u in db.execute(select(User).where(User.normalized_username.in_(
             [p.username.lower() for p in PERSONAS if p.kind in kinds]))).scalars():

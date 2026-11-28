@@ -442,7 +442,10 @@ def requote_market_maker(db: Session, asset_id: int) -> dict:
     intraday.update(db, asset, mm.id)
     fair = intraday.fair_price(asset)
     last = asset.current_price or asset.reference_price
-    centre = (last * s.mm_follow_bps + fair * (10_000 - s.mm_follow_bps)) // 10_000
+    # Quotes follow the last trade; fair value pulls only once the price has run far from it
+    # (a pull on every requote, many times an hour, used to drag every move back: a box).
+    far = abs(last - fair) * 10_000 > fair * s.mm_anchor_band_bps
+    centre = (last * s.mm_follow_bps + fair * (10_000 - s.mm_follow_bps)) // 10_000 if far else last
     lo, hi = krx.limits(asset.reference_price, price_band(db, asset))  # 하한가 / 상한가
     centre = min(max(centre, lo), hi)
     fund_market_maker(db, mm)

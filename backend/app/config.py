@@ -70,7 +70,8 @@ class Settings(BaseSettings):
     mm_half_spread_bps: int = 10  # finer ticks: price steps of ~0.1-0.15% instead of 0.2-0.3%
     mm_step_bps: int = 15
     mm_level_value: int = 300_000  # credits per level near the touch (deeper levels a bit larger)
-    mm_follow_bps: int = 9000  # quote centre = 90% last trade + 10% intraday fair value
+    mm_follow_bps: int = 9800  # quote centre = 98% last trade + 2% intraday fair value (a light anchor)
+    mm_anchor_band_bps: int = 1500  # ... but only when the price is more than 15% away from fair value
     mm_cash_per_asset: int = 30_000_000  # system-funded bid liquidity so selling always works
     intraday_max_adj_bps: int = 400  # quote centre may move at most ±4% off the daily reference
     price_alerts_max_active: int = 20  # each level offers 0.5% of remaining inventory

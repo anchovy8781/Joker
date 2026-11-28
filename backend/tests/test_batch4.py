@@ -124,7 +124,9 @@ def _seed_pace(db, channel_id: int, base_per_hour: float, now_per_hour: float):
     db.commit()
 
 
-def test_intraday_fair_value_follows_live_view_pace(db, asset):
+def test_intraday_fair_value_follows_live_view_pace(db, asset, monkeypatch):
+    # fair value only pulls the quotes once the price is far from it; here: always
+    monkeypatch.setattr(get_settings(), "mm_anchor_band_bps", 0)
     a = db.get(MarketAsset, asset)
     _seed_pace(db, a.channel_id, base_per_hour=10_000, now_per_hour=20_000)  # twice the usual pace
     mm = get_market_maker(db)

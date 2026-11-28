@@ -381,6 +381,11 @@ def _update_asset(db, asset_id, effective, now, medians, auto_halt) -> str:
         return "already_done"
     channel = db.get(Channel, asset.channel_id)
     old = asset.reference_price
+    # Today's reference starts from yesterday's close (the last traded price), not from
+    # yesterday's reference: whatever the market did yesterday carries over, and the channel's
+    # fundamentals move it from there. (Restarting from the old reference every day threw the
+    # day's moves away and kept prices in a box.)
+    close = asset.current_price or old
 
     if channel.data_quality_status == "unavailable" or is_stale(channel, now):
         reason = "channel data unavailable" if channel.data_quality_status == "unavailable" else (
@@ -417,11 +422,12 @@ def _update_asset(db, asset_id, effective, now, medians, auto_halt) -> str:
     flow, flow_info = flow_return(db, asset_id, window_start, window_end,
                                   market_cap=asset.reference_price * asset.shares_outstanding)
     sent, sent_info = sentiment_return(db, asset_id, now, pop_now, pop_median)
-    raw, daily = combine(fund, flow, sent)
-    new = next_price(old, daily)
+    # Order flow is already in the close; only fundamentals and sentiment move it overnight.
+    raw, daily = combine(fund, 0.0, sent)
+    new = next_price(close, daily)
 
     db.add(PriceUpdate(
-        asset_id=asset_id, effective_date=effective, status="applied", old_price=old, new_price=new,
+        asset_id=asset_id, effective_date=effective, status="applied", old_price=close, new_price=new,
         formula_version=FORMULA_VERSION,
         fundamental_return=Decimal(str(round(fund, 8))), flow_return=Decimal(str(round(flow, 8))),
         sentiment_return=Decimal(str(round(sent, 8))), raw_return=raw.quantize(Decimal("1e-8")),
@@ -430,12 +436,12 @@ def _update_asset(db, asset_id, effective, now, medians, auto_halt) -> str:
         inputs_json={
             "features": asdict(feats), "market_medians": list(medians),
             "fundamental": fund_info, "flow": flow_info, "sentiment": sent_info,
-            "base_price": old, "data_source": channel.data_source,
+            "base_price": close, "previous_reference": old, "data_source": channel.data_source,
             "popularity": {"now": pop_now, "7d_ago": pop_prev, "market_median": pop_median},
         },
     ))
     db.flush()  # UNIQUE(asset_id, effective_date) guards against double application here
-    asset.previous_price = old
+    asset.previous_price = close  # 전일 종가
     asset.reference_price = new
     asset.current_price = new
     asset.price_updated_at = now
