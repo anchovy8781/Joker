@@ -74,6 +74,17 @@ def collect_live(db: Session, api: YouTubeDataAPIProvider | None, now: datetime 
                                      source="youtube_api"))
                 ch.title, ch.thumbnail_url = snap.title, snap.thumbnail_url or ch.thumbnail_url
                 ch.handle = snap.handle or ch.handle
+                if ch.last_data_update_at is None:
+                    # A channel listed since the last full collection (every 6 hours) gets its first
+                    # data point now instead of showing "no data" for hours.
+                    from app.services.listing import store_snapshot
+
+                    store_snapshot(db, ch, snap, now)
+                    ch.uploads_playlist_id = snap.uploads_playlist_id or ch.uploads_playlist_id
+                    ch.hidden_subscriber_count = snap.hidden_subscriber_count
+                    ch.last_data_update_at = now
+                    ch.data_quality_status = "low_confidence" if snap.hidden_subscriber_count else "ok"
+                    out["first_data"] = out.get("first_data", 0) + 1
                 out["api"] += 1
         except ProviderError as exc:
             out["errors"].append(str(exc))

@@ -61,3 +61,29 @@ def test_crowd_orders_follow_the_chart_both_ways():
     sides_down = [o for i in range(300) for o in bots.crowd_orders(A, _r.Random(i), now)]
     assert any(s == "sell" for _, s, _ in sides_up) and any(s == "buy" for _, s, _ in sides_down)
     assert {k for k, s, _ in sides_up if s == "sell"} & {"profit", "dip_buyer"}  # rallies get sold into
+
+
+def test_a_new_listing_gets_its_first_data_from_the_live_collector(db):
+    from app.models import Channel
+    from app.services import live
+    from app.services.listing import register_channel
+    from app.services.youtube import ChannelSnapshot, FetchResult
+
+    ch = register_channel(db, youtube_channel_id="UC" + "n" * 22, title="New", data_source="youtube_api",
+                          category=None, actor_id=None)
+    ch.listing_status = "listed"
+    db.commit()
+
+    class FakeAPI:
+        def fetch_channels(self, ids):
+            return FetchResult({i: ChannelSnapshot(youtube_channel_id=i, title="New Channel", thumbnail_url=None,
+                                                   handle="@new", subscriber_count=1234, view_count=99_000,
+                                                   video_count=12, source_timestamp=None,
+                                                   hidden_subscriber_count=False, uploads_playlist_id="UUx")
+                                for i in ids}, [])
+
+    out = live.collect_live(db, FakeAPI())
+    db.commit()
+    ch = db.get(Channel, ch.id)
+    assert out["first_data"] == 1 and ch.last_data_update_at is not None and ch.data_quality_status == "ok"
+    assert ch.uploads_playlist_id == "UUx"
