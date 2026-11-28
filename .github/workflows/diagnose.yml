@@ -17,7 +17,7 @@ jobs:
       - name: Stocks and their status
         run: |
           curl -sS -m 60 https://youtube-exchange-q5e4.onrender.com/api/assets -o assets.json || true
-          jq -r '.[] | [.id, .symbol, .channel.title, .trading_status, (.halt_reason // "-"), .freshness.status, .current_price, (.vi_until // "-")] | @tsv' assets.json || head -c 800 assets.json
+          jq -r '.[] | [.id, .symbol, .channel.title, .channel.youtube_channel_id, .channel.data_quality_status, .trading_status, (.halt_reason // "-"), .freshness.status, .current_price, (.vi_until // "-")] | @tsv' assets.json || head -c 800 assets.json
       - name: Every page's API, per stock (non-200 only)
         run: |
           BASE=https://youtube-exchange-q5e4.onrender.com

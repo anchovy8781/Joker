@@ -619,6 +619,7 @@ def _minute_ago(asset_id: int, now: datetime) -> int | None:
 
 
 _allocated: set[tuple[int, int]] = set()
+_alloc_left = [0]  # starting blocks this tick may still hand out (see tape_tick)
 _sell_debt: dict[tuple[int, str], float] = {}  # sell value that found no shares, per (stock, kind)
 ALLOCATION_LEVELS = {"institution": 12, "foreign": 10, "quant": 6, "swing": 4, "breakout": 3, "dip_buyer": 3}
 
@@ -751,7 +752,8 @@ def _tape_asset(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], r
             _maybe_requote(db, locked, now, True, True, steps=0)
         return 0
     _spoof(db, asset, crowd.get("whale", []), now)
-    for _ in range(4):  # a few starting blocks per tick until everyone holds some
+    if _alloc_left[0] > 0:  # one starting block per tick in all: each costs two full orders
+        _alloc_left[0] -= 1
         _allocate(db, asset, crowd, held, cash)
     price = max(1, asset.current_price)
     h = _hist.setdefault(asset.id, deque(maxlen=400))
@@ -886,6 +888,7 @@ def tape_tick(db: Session, hot: list[int], now: datetime | None = None, rng: ran
     cash = {a.user_id: a.cash_balance - a.reserved_cash
             for a in db.execute(select(Account).where(Account.user_id.in_(ids))).scalars()}
     orders = 0
+    _alloc_left[0] = 1
     # Watched assets always trade; the others share a time budget so a tick stays short however
     # many assets are listed — whoever does not fit continues next tick (the cursor only moves
     # past assets that actually traded).
