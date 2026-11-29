@@ -6,6 +6,9 @@ Response tiers (derived from the combined score of unreviewed events in the last
   high    (>= 8)  new orders held, operator review requested
   critical event  clear abuse -> account 'restricted' (reversible, appealable; never auto-ban)
 No single weak signal (e.g. a shared IP) can push a user past 'low' on its own.
+
+After every scan, auto_resolve() closes what no longer needs a person (see its docstring);
+only real abuse — wash trading between linked accounts and the like — waits for an operator.
 """
 
 from datetime import date, datetime, timedelta
@@ -199,7 +202,8 @@ def scan(db: Session, now: datetime | None = None) -> dict:
                         created += 1
                         recompute_user_risk(db, uid)
     db.flush()
-    return {"created": created}
+    resolved = auto_resolve(db, now)
+    return {"created": created, **resolved}
 
 
 def recompute_user_risk(db: Session, user_id: int) -> str:
@@ -228,3 +232,126 @@ def recompute_user_risk(db: Session, user_id: int) -> str:
                     metadata={"reason": "critical risk event", "events": [e.id for e in events
                                                                           if e.severity == "critical"]})
     return level
+
+
+# ---------------------------------------------------------------- 자동 해결
+AUTO = "[자동] "
+
+
+def _resolve(db: Session, ev: RiskEvent, why: str, now: datetime) -> None:
+    ev.reviewed_at, ev.reviewed_by, ev.resolution = now, None, (AUTO + why)[:500]
+
+
+def _quiet(db: Session, user_id: int, event_type: str, since: datetime) -> bool:
+    """No new event of this type for the user since `since`."""
+    return db.execute(select(RiskEvent.id).where(RiskEvent.user_id == user_id, RiskEvent.event_type == event_type,
+                                                 RiskEvent.created_at > since)).first() is None
+
+
+def _cancel_ratio(db: Session, user_id: int, since: datetime) -> tuple[int, float]:
+    total, canceled = db.execute(select(func.count(Order.id), func.count(Order.id).filter(
+        Order.status == "canceled", Order.status_reason == "USER_CANCELED")).where(
+        Order.user_id == user_id, Order.created_at >= since)).one()
+    return total, (canceled / total if total else 0.0)
+
+
+def auto_resolve(db: Session, now: datetime | None = None) -> dict:
+    """Close open risk events that no longer need a person:
+      * events on operator, bot or system accounts (they test and make the market);
+      * volume_spike (an asset, not a person) once a day has passed, or right away when nobody
+        was flagged for concentrating it;
+      * trade_concentration when ≥ 90% of the account's volume in that hour was against the market
+        maker or bots — you cannot wash-trade with the market maker;
+      * excessive_cancellation / spoofing_pattern after 6 quiet hours with a normal cancel rate;
+      * repeated_pair_trading (accounts not linked) and related_account_donation after 24 quiet hours;
+      * any low/medium event older than 7 days (it no longer counts toward the risk score);
+      * reconciliation_mismatch once a later reconciliation run is clean.
+    Then every affected account's risk level is recomputed: holds lift by themselves, and a
+    restriction the risk checks set automatically is lifted once no critical event is open.
+    Linked-account wash trading stays open for an operator."""
+    from app.models import AuditLog, ReconciliationRun
+    from app.services.notify import notify
+
+    now = now or utcnow()
+    system = _system_ids(db)
+    admins = set(db.execute(select(User.id).where(User.role == "admin")).scalars())
+    open_events = db.execute(select(RiskEvent).where(RiskEvent.reviewed_at.is_(None))
+                             .order_by(RiskEvent.id)).scalars().all()
+    touched: set[int] = set()
+    counts: dict[str, int] = {}
+
+    def done(ev: RiskEvent, why: str) -> None:
+        _resolve(db, ev, why, now)
+        counts[ev.event_type] = counts.get(ev.event_type, 0) + 1
+        if ev.user_id:
+            touched.add(ev.user_id)
+
+    last_recon = db.execute(select(ReconciliationRun).order_by(ReconciliationRun.id.desc()).limit(1)).scalar_one_or_none()
+    for ev in open_events:
+        age = now - ev.created_at
+        uid = ev.user_id
+        t = ev.event_type
+        if uid is not None and (uid in system or uid in admins):
+            done(ev, "운영자·시스템 계정")
+        elif t == "reconciliation_mismatch":
+            if last_recon and last_recon.status == "ok" and last_recon.created_at > ev.created_at:
+                done(ev, f"이후 원장 대사 정상 (run {last_recon.id})")
+        elif t == "volume_spike":
+            flagged = db.execute(select(RiskEvent.id).where(
+                RiskEvent.asset_id == ev.asset_id, RiskEvent.event_type == "trade_concentration",
+                RiskEvent.created_at >= ev.created_at - timedelta(minutes=5),
+                RiskEvent.created_at <= ev.created_at + timedelta(hours=1))).first()
+            if age >= timedelta(days=1) or not flagged:
+                done(ev, "특정 계정이 주도하지 않은 정상 거래량 변동")
+        elif t == "trade_concentration" and uid is not None:
+            start = ev.created_at - timedelta(hours=1)
+            rows = db.execute(select(Trade.buyer_id, Trade.seller_id, Trade.quantity).where(
+                Trade.asset_id == ev.asset_id, Trade.executed_at >= start, Trade.executed_at <= ev.created_at,
+                or_(Trade.buyer_id == uid, Trade.seller_id == uid))).all()
+            total = sum(q for _, _, q in rows)
+            vs_market = sum(q for b, s_, q in rows if (s_ if b == uid else b) in system)
+            if total and vs_market / total >= 0.9:
+                done(ev, f"거래 {vs_market / total:.0%}가 시장조성자·봇 상대 (자전거래 불가)")
+            elif age >= timedelta(days=7):
+                done(ev, "7일 경과")
+        elif t in ("excessive_cancellation", "spoofing_pattern") and uid is not None:
+            if age >= timedelta(hours=6) and _quiet(db, uid, t, now - timedelta(hours=6)):
+                n, ratio = _cancel_ratio(db, uid, now - timedelta(hours=6))
+                if ratio < 0.5:
+                    done(ev, f"6시간 동안 재발 없음 · 최근 취소율 {ratio:.0%} ({n}건)")
+        elif t in ("repeated_pair_trading", "related_account_donation") and uid is not None:
+            if age >= timedelta(hours=24) and _quiet(db, uid, t, now - timedelta(hours=24)):
+                done(ev, "24시간 동안 재발 없음")
+        elif ev.severity in ("low", "medium") and age >= timedelta(days=7):
+            done(ev, "7일 경과 (위험 점수에서 제외)")
+    db.flush()
+
+    lifted = 0
+    # also every restricted account: an operator may have cleared its critical event meanwhile
+    touched |= set(db.execute(select(User.id).where(User.status == "restricted", User.role == "user")).scalars())
+    for uid in touched:
+        user = db.get(User, uid)
+        if user is None:
+            continue
+        before = user.risk_level
+        recompute_user_risk(db, uid)
+        if before == "high" and user.risk_level != "high":
+            notify(db, uid, "risk_cleared", "주문 보류 해제", "자동 검토 결과 문제가 없어 다시 주문할 수 있어요.", "/portfolio")
+        if user.status == "restricted":
+            critical_open = db.execute(select(RiskEvent.id).where(
+                RiskEvent.user_id == uid, RiskEvent.severity == "critical", RiskEvent.reviewed_at.is_(None))).first()
+            last = db.execute(select(AuditLog.action).where(
+                AuditLog.target_type == "user", AuditLog.target_id == str(uid),
+                AuditLog.action.in_(("risk.auto_restrict", "user.status_change", "risk.auto_unrestrict")))
+                .order_by(AuditLog.id.desc()).limit(1)).scalar()
+            if not critical_open and last == "risk.auto_restrict":  # never undo an operator's decision
+                user.status = "active"
+                write_audit(db, "risk.auto_unrestrict", target_type="user", target_id=uid,
+                            metadata={"reason": "no open critical risk events"})
+                notify(db, uid, "risk_cleared", "거래 제한 해제", "자동 검토 결과 제한이 풀렸어요.", "/portfolio")
+                lifted += 1
+    db.flush()
+    total = sum(counts.values())
+    if total:
+        write_audit(db, "risk.auto_resolve", metadata={"resolved": counts, "unrestricted": lifted})
+    return {"auto_resolved": total, "auto_resolved_by_type": counts, "auto_unrestricted": lifted}
