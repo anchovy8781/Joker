@@ -25,7 +25,6 @@ from app.services.notify import notify
 LEVERAGES = (1, 2, 3, 5, 10)
 FEE_BPS = 5  # 0.05% of the notional, on opening and on closing
 MAINTENANCE = 0.8  # liquidated when the loss reaches 80% of the margin
-MAX_NOTIONAL = 500_000_000  # per position
 MAX_OPEN = 10
 
 
@@ -51,15 +50,13 @@ def open_position(db: Session, user: User, asset_id: int, side: str, qty: int, l
         raise AppError(422, "INVALID_SIDE", "롱 또는 숏을 골라 주세요")
     if leverage not in LEVERAGES:
         raise AppError(422, "INVALID_LEVERAGE", f"레버리지는 {', '.join(f'{x}배' for x in LEVERAGES)} 중에서 골라요")
-    if not 1 <= qty <= 1_000_000:
+    if not 1 <= qty <= 100_000_000:
         raise AppError(422, "INVALID_QUANTITY", "수량을 확인해 주세요")
     asset = db.get(MarketAsset, asset_id)
     if asset is None or asset.trading_status != "active" or asset.vi_until is not None:
         raise AppError(409, "NOT_TRADABLE", "지금은 선물 거래를 할 수 없는 종목이에요")
     price = asset.current_price
     notional = price * qty
-    if notional > MAX_NOTIONAL:
-        raise AppError(422, "TOO_LARGE", f"한 포지션은 {MAX_NOTIONAL:,} 크레딧까지예요")
     if db.query(FuturesPosition).filter_by(user_id=user.id, status="open").count() >= MAX_OPEN:
         raise AppError(409, "TOO_MANY_POSITIONS", f"선물 포지션은 동시에 {MAX_OPEN}개까지예요")
     margin = -(-notional // leverage)

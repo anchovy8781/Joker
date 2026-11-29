@@ -65,6 +65,26 @@ def limits(reference: int, band_bps: int) -> tuple[int, int]:
     return lo, max(lo, floor_tick(bps_up(reference, band_bps)))
 
 
+DEBUT_UP, DEBUT_DOWN = 4.0, 0.6  # 상장 첫날: 공모가의 60% ~ 400% (−40% / +300%)
+
+
+def is_debut(asset: MarketAsset, now: datetime | None = None) -> bool:
+    """Listed today (Korean date)?"""
+    from app.security import utcnow
+
+    now = now or utcnow()
+    return asset.created_at is not None and asset.created_at.astimezone(KST).date() == now.astimezone(KST).date()
+
+
+def asset_limits(asset: MarketAsset, band_bps: int, now: datetime | None = None) -> tuple[int, int]:
+    """(하한가, 상한가) of a stock today: the usual ±band, or on its first day −40% / +300% of the 공모가."""
+    if is_debut(asset, now):
+        ref = asset.reference_price
+        lo = ceil_tick(max(get_settings().min_price, int(ref * DEBUT_DOWN)))
+        return lo, max(lo, floor_tick(int(ref * DEBUT_UP)))
+    return limits(asset.reference_price, band_bps)
+
+
 # ---- VI ---------------------------------------------------------------------------------
 
 def in_vi(asset: MarketAsset, now: datetime) -> bool:
@@ -100,7 +120,8 @@ def _kind(asset: MarketAsset, now: datetime, minute_ref: int | None) -> str | No
     if not _eligible(asset, now):
         return None
     price, base = asset.current_price, _static_base(asset, now)
-    if base and abs(price - base) * 10_000 >= base * s.vi_static_bps:
+    # 정적 VI does not apply on a stock's first day (it would halt every few percent of a debut run)
+    if base and abs(price - base) * 10_000 >= base * s.vi_static_bps and not is_debut(asset, now):
         return "static"
     if minute_ref and abs(price - minute_ref) * 10_000 >= minute_ref * s.vi_dynamic_bps:
         return "dynamic"
@@ -157,7 +178,7 @@ def end_vi(db: Session, asset: MarketAsset, now: datetime) -> dict:
         Order.asset_id == asset.id,
         (Order.status.in_(RESTING)) | ((Order.status == "scheduled") & (Order.status_reason == VI_REASON)))
         .order_by(Order.id).with_for_update().execution_options(populate_existing=True)).scalars())
-    lo, hi = limits(asset.reference_price, s.limit_band_bps)
+    lo, hi = asset_limits(asset, s.limit_band_bps)
     bids = [(o.user_id, o.quantity, o.remaining_quantity) for o in book
             if o.side == "buy" and o.status == "scheduled"]  # what came in during the auction
     buys = sorted([o for o in book if o.side == "buy"], key=lambda o: (-_effective(o), o.id))
@@ -213,6 +234,13 @@ def _ipo_result(db: Session, asset: MarketAsset, price: int, traded: int, bids: 
     offer = sum(o.quantity for o in book if o.side == "sell" and o.limit_price == asset.reference_price)
     details = {"price": price, "floor": asset.reference_price, "volume": traded, "demand": demand,
                "offer": offer, "competition": round(demand / offer, 2) if offer else None}
+    # 확정 공모가 becomes the reference that fair value and the day's limits key off (previous_price
+    # stays at the floor, so the change shown is against the offer price)
+    if traded:
+        asset.reference_price = price
+    from app.services import bots
+
+    bots.on_ipo_result(asset.id, details["competition"], now)  # a hot deal keeps running after it lists
     from app.models import Channel
 
     _add_event(db, asset.id, "ipo_result", 0.0, db.get(Channel, asset.channel_id).data_source, now, 3,

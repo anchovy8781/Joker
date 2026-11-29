@@ -91,10 +91,16 @@ def create_app() -> FastAPI:
         request.state.request_id = request.headers.get("x-request-id", "")[:64] or uuid.uuid4().hex
         path = request.url.path
         if path.startswith("/api/") and s.env != "test" and request.headers.get("x-ytx-refresh") != fastpath.REFRESH_TOKEN:
-            allowed, retry = fastpath.memory_rate_limit(f"api:ip:{ip_hash(client_ip(request))}", *s.rl_api_per_ip)
+            # Signed-in players get their own bucket (their session): behind the web proxy many people can
+            # share one address, and one shared bucket answered 429 to everyone at once.
+            from app.security import SESSION_COOKIE, token_digest
+
+            session = request.cookies.get(SESSION_COOKIE)
+            who = f"api:s:{token_digest(session)[:32]}" if session else f"api:ip:{ip_hash(client_ip(request))}"
+            allowed, retry = fastpath.memory_rate_limit(who, *s.rl_api_per_ip)
             if not allowed:
                 return JSONResponse(status_code=429, content={"error": {
-                    "code": "RATE_LIMITED", "message": "Too many requests. Please slow down and try again later.",
+                    "code": "RATE_LIMITED", "message": "요청이 너무 많아요. 잠시 후 다시 시도해 주세요.",
                     "details": {"retry_after_seconds": retry}, "request_id": request.state.request_id}})
         if path.startswith("/api/"):
             fastpath.mark_view(path)

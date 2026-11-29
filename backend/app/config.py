@@ -128,7 +128,7 @@ class Settings(BaseSettings):
     rl_login_fail_per_user: tuple[int, int] = (8, 900)
     rl_orders_per_user: tuple[int, int] = (60, 60)
     rl_orders_per_user_medium_risk: tuple[int, int] = (10, 60)
-    rl_api_per_ip: tuple[int, int] = (600, 60)
+    rl_api_per_ip: tuple[int, int] = (1500, 60)  # per session (signed in) or per address; screens poll a lot
     rl_chat_per_user: tuple[int, int] = (10, 60)
     rl_listing_requests_per_user: tuple[int, int] = (3, 86400)
 

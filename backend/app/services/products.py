@@ -139,8 +139,8 @@ def listing(db: Session, user: User | None = None) -> list[dict]:
 def trade(db: Session, user: User, product_id: int, side: str, units: int) -> dict:
     if user.status != "active":
         raise AppError(403, "ACCOUNT_RESTRICTED", "이용이 제한된 계정이에요")
-    if side not in ("buy", "sell") or not (1 <= units <= 10_000):
-        raise AppError(422, "INVALID_ORDER", "수량은 1~10,000좌예요")
+    if side not in ("buy", "sell") or units < 1:
+        raise AppError(422, "INVALID_ORDER", "수량은 1좌 이상이에요")
     p = db.get(Product, product_id)
     if p is None:
         raise AppError(404, "PRODUCT_NOT_FOUND", "상품을 찾을 수 없어요")

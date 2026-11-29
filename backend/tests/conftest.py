@@ -64,7 +64,7 @@ def clean_tables(migrated_db):
     from app.services import bots
 
     for state in (bots._allocated, bots._sell_debt, bots._hist, bots._trends, bots._desks, bots._whale_flow,
-                  bots._spoofs, bots._shakeouts, bots._campaigns, bots._moods, bots._centres, bots._ipo_targets):
+                  bots._spoofs, bots._shakeouts, bots._campaigns, bots._moods, bots._centres, bots._ipo_targets, bots._debut):
         state.clear()
     yield
     reset_engine()
@@ -166,7 +166,7 @@ def admin_id(db) -> int:
 
 
 def list_demo_asset(db, symbol="DTEST", price=10_000, shares=1_000_000, with_mm_quotes=True,
-                    celebrity=False) -> int:
+                    celebrity=False, debut=False) -> int:
     ch = register_channel(db, youtube_channel_id=f"DEMO_{symbol.lower()}", title=f"[DEMO] {symbol}",
                           data_source="demo", category=None, actor_id=None)
     asset = approve_listing(db, channel_id=ch.id, symbol=symbol, initial_price=price,
@@ -175,6 +175,10 @@ def list_demo_asset(db, symbol="DTEST", price=10_000, shares=1_000_000, with_mm_
         from app.services.orders import cancel_all_for_asset
 
         cancel_all_for_asset(db, asset.id, get_market_maker(db).id, "TEST_CLEAR")
+    if not debut:  # listed "yesterday": normal price limits (a first day is −40% / +300%)
+        from datetime import timedelta
+
+        asset.created_at = asset.created_at - timedelta(days=2)
     db.commit()
     return asset.id
 

@@ -145,7 +145,7 @@ def _protect_price(db: Session, asset: MarketAsset, side: str, order_type: str, 
     s = get_settings()
     ref = asset.reference_price
     if order_type == "limit":
-        lo, hi = krx.limits(ref, price_band(db, asset))  # 하한가 / 상한가 on the tick grid
+        lo, hi = krx.asset_limits(asset, price_band(db, asset))  # 하한가 / 상한가 on the tick grid
         if not (lo <= limit_price <= hi):  # type: ignore[operator]
             raise AppError(422, "PRICE_OUT_OF_BAND", f"주문 가격은 하한가 {lo:,} ~ 상한가 {hi:,} 사이여야 해요",
                            {"min": lo, "max": hi})
@@ -157,11 +157,11 @@ def _protect_price(db: Session, asset: MarketAsset, side: str, order_type: str, 
         return limit_price  # type: ignore[return-value]
     # Market orders: within ±dev of the last traded price, never outside the daily band.
     dev = s.market_order_max_deviation_bps
-    band = price_band(db, asset)
+    lo, hi = krx.asset_limits(asset, price_band(db, asset))
     last = asset.current_price or ref
     if side == "buy":
-        return min(bps_up(last, dev), bps_up(ref, band))
-    return max(1, s.min_price, bps_down(last, dev), bps_down(ref, band))
+        return min(bps_up(last, dev), hi)
+    return max(1, s.min_price, bps_down(last, dev), lo)
 
 
 def _collect_makers(db: Session, asset_id: int, side: str, protect: int, quantity: int, user_id: int):

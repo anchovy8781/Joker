@@ -166,3 +166,31 @@ def test_a_leftover_ipo_wall_is_cleared(make_user, db, monkeypatch):
                                           Order.idempotency_key.like("mm:ipo:%"))).first()
     assert left is None and clear_ipo_walls(db) == 0
     assert reconciliation.reconcile(db).status == "ok"
+
+
+def test_a_hot_offering_prices_higher_and_runs_after_listing(db, monkeypatch):
+    """경쟁률이 높으면: the clearing price is well above the floor, and the stock keeps climbing."""
+    monkeypatch.setattr(get_settings(), "ipo_auction_minutes", 30)
+    monkeypatch.setattr(get_settings(), "vi_enabled", False)  # watch the run itself, not VI pauses
+    bots.ensure_bots(db)
+    db.commit()
+    aid = list_demo_asset(db, symbol="DPOP", price=10_000, shares=2_000_000, debut=True)
+    bots._ipo_targets[aid] = {"demand": 0, "ratio": 4.0}  # a 4:1 deal
+    offer = 200_000
+    bots._ipo_targets[aid]["demand"] = offer * 4
+    end = db.get(MarketAsset, aid).vi_until
+    for i in range(60):
+        bots.tape_tick(db, [aid], now=end - timedelta(seconds=1800 - 30 * i), rng=_r.Random(i))
+    bots.tape_tick(db, [aid], now=end + timedelta(seconds=1), rng=_r.Random(999))  # the auction closes
+    db.expire_all()
+    ipo_price = db.get(MarketAsset, aid).current_price
+    for i in range(450):  # 30 minutes of trading after listing
+        bots.tape_tick(db, [aid], now=end + timedelta(seconds=4 * (i + 1)), rng=_r.Random(1000 + i))
+    db.expire_all()
+    after = db.get(MarketAsset, aid).current_price
+    assert ipo_price >= 11_000, ipo_price  # 확정 공모가 well above the 10,000 floor
+    # the rush after listing is set up in proportion to the competition (the size of the run itself
+    # varies from simulation to simulation, so it is not asserted as a number)
+    assert bots._debut[aid][0] >= 0.2 and bots._trends[aid]["drift"] > 0.1, (bots._debut.get(aid), bots._trends.get(aid))
+    assert after >= ipo_price * 0.97, (ipo_price, after)  # and it did not fall back to the floor
+    assert reconciliation.reconcile(db).status == "ok"

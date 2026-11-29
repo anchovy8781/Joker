@@ -123,3 +123,18 @@ def test_sharp_move_on_the_heartbeat_starts_a_dynamic_vi(db, asset):
     a = db.get(MarketAsset, asset)
     assert a.vi_until is not None and a.vi_kind == "dynamic"
     assert reconciliation.reconcile(db).status == "ok"
+
+
+def test_debut_day_limits_are_minus_40_and_plus_300(make_user, db):
+    from tests.conftest import list_demo_asset
+
+    aid = list_demo_asset(db, symbol="DDEB", price=10_000, shares=100_000, debut=True)
+    a = db.get(MarketAsset, aid)
+    assert krx.is_debut(a) and krx.asset_limits(a, 3000) == (6_000, 40_000)
+    u = make_user()
+    j = u.get(f"/api/assets/{aid}").json()
+    assert j["upper_limit"] == 40_000 and j["lower_limit"] == 6_000
+    assert u.order(aid, "buy", 1, price=35_000).status_code == 201  # +250%: allowed today
+    assert u.order(aid, "buy", 1, price=40_500).json()["error"]["code"] == "PRICE_OUT_OF_BAND"
+    old = db.get(MarketAsset, list_demo_asset(db, symbol="DOLDS", price=10_000, shares=100_000))
+    assert not krx.is_debut(old) and krx.asset_limits(old, 3000) == (7_000, 13_000)

@@ -66,7 +66,7 @@ def asset_out(asset: MarketAsset, channel: Channel, act: tuple[int, int, int] = 
     change = asset.current_price - asset.previous_price
     s = get_settings()  # same band rule as orders.price_band, from the 24h trade count we already have
     band = s.low_liquidity_band_bps if act[1] < s.low_liquidity_daily_trades else s.limit_band_bps
-    lo, hi = krx.limits(asset.reference_price, band)
+    lo, hi = krx.asset_limits(asset, band)
     return AssetOut(
         id=asset.id,
         symbol=asset.symbol,

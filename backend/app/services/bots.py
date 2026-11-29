@@ -307,6 +307,7 @@ def tape_orders(asset: MarketAsset, fair: int, rng: random.Random, now: datetime
     else:
         lean, busy = m["drift"], 0.12
     lean += m["shock"] + _regime_drift(asset, now)
+    lean += debut_lean(asset.id, now)
     n = 1 + sum(rng.random() < min(0.65, busy * m["vol"]) for _ in range(2))  # bursts when volatile
     out = []
     for _ in range(n):
@@ -691,7 +692,8 @@ def desk_orders(asset: MarketAsset, rng: random.Random, now: datetime,
             group = (crowd or {}).get(kind) or []
             desk = _pick(group, rng) if group else None
             name = desk.username if desk else kind
-            side = "buy" if rng.random() < 0.5 + 0.45 * _desk_view(asset, name, kind, now) else "sell"
+            rush = debut_lean(asset.id, now)  # a hot debut: the desks chase it too (or dump a cold one)
+            side = "buy" if rng.random() < 0.5 + 0.45 * _desk_view(asset, name, kind, now) + rush else "sell"
             out.append((kind, side, level * rng.lognormvariate(mu, 0.6) * bot_league.conviction(name), desk))
     phase, strength = whale_phase(asset.id, now)
     sh = _shakeouts.get(asset.id)
@@ -764,6 +766,34 @@ def _ipo_target(asset: MarketAsset, offer: int) -> dict:
     return t
 
 
+_debut: dict[int, tuple[float, datetime, datetime]] = {}  # 상장 첫날 rush: (lean, start, end)
+
+
+def debut_lean(asset_id: int, now: datetime) -> float:
+    """The 상장 첫날 rush right now: full strength at listing, fading to nothing by its end."""
+    d = _debut.get(asset_id)
+    if not d or now >= d[2]:
+        return 0.0
+    lean, start, end = d
+    return lean * (1 - (now - start) / (end - start))
+
+
+def on_ipo_result(asset_id: int, competition: float | None, now: datetime) -> None:
+    """상장 첫날: a hot offering (high 경쟁률) keeps running after it lists — the bidders who got
+    nothing chase it. A strong buy lean for a few minutes and an uptrend for an hour or two, both
+    scaled by the competition rate; a cold deal (under 1:1) drifts lower instead."""
+    c = competition or 0.0
+    if c >= 1.2:
+        lean = min(0.5, 0.12 * c)  # 2:1 → 0.24, 4:1 → 0.48
+        _trends[asset_id] = {"drift": min(0.35, 0.08 * c), "end": now + timedelta(minutes=_sysrand.uniform(60, 120))}
+    elif c < 1.0:
+        lean = -0.1
+        _trends[asset_id] = {"drift": -0.03, "end": now + timedelta(minutes=60)}
+    else:
+        return
+    _debut[asset_id] = (lean, now, now + timedelta(minutes=_sysrand.uniform(25, 45)))
+
+
 def _ipo_bid(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], rng: random.Random,
              cash: dict[int, int], now: datetime) -> int:
     """공모 경매: bots put in bids around the 공모가 — mostly a little above it, more above for a hot
@@ -790,15 +820,20 @@ def _ipo_bid(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], rng:
     if not group:
         return 0
     placed = 0
-    for _ in range(2):  # a couple of bidders per tick
-        bot = _pick(group, rng)
-        kind = BY_NAME[bot.username].kind
-        premium = 0.01 + 0.08 * min(1.0, t["ratio"] / 4)  # hotter deals are bid higher
-        lo, hi = krx.limits(floor, get_settings().limit_band_bps)
+    # hotter deals are bid much higher: ~+8% at 1:1, ~+20% at 3:1, up to the 30% limit
+    premium = min(0.3, 0.02 + 0.06 * t["ratio"])
+    lo, hi = krx.asset_limits(asset, get_settings().limit_band_bps)
+    per_tick = need / ticks_left
+    for _ in range(4 if per_tick > need / 20 else 2):  # more bidders per tick as time runs out
+        if need <= 0:
+            break
         price = min(max(krx.floor_tick(int(floor * (1 + abs(rng.gauss(premium, 0.04))))), lo), hi)
-        share = need / ticks_left / 2 * rng.lognormvariate(0, 0.5) * (2.5 if kind in ("institution", "foreign", "tycoon") else 1)
-        qty = int(min(need, max(1, share)))
-        qty = min(qty, max(0, cash.get(bot.id, 0) // (price * 2)), get_settings().max_order_quantity)
+        want = int(min(need, max(1, per_tick / 2 * rng.lognormvariate(0, 0.5))))
+        # a bidder who can pay for it (a retail bot with 2,500만 cannot fill a 수억 offering):
+        # the order goes to someone whose free cash covers it, else to the deepest pocket
+        able = [b for b in group if cash.get(b.id, 0) // (price * 2) >= want]
+        bot = _pick(able, rng) if able else max(group, key=lambda b: cash.get(b.id, 0))
+        qty = min(want, max(0, cash.get(bot.id, 0) // (price * 2)), get_settings().max_order_quantity)
         if qty <= 0:
             continue
         try:
@@ -812,6 +847,14 @@ def _ipo_bid(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], rng:
         need -= qty
         placed += 1
     return placed
+
+
+def _add_debt(key: tuple[int, str], value: float, asset: MarketAsset) -> None:
+    """Sell value that found no shares, capped at a few order units: enough to keep the tape
+    balanced, but a crowd that simply holds no shares (e.g. retail after a 공모 it did not win)
+    must not cancel every buy for hours."""
+    cap = 3 * liquidity.order_level_value(asset)
+    _sell_debt[key] = min(cap, _sell_debt.get(key, 0) + value)
 
 
 def _tape_asset(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], rng: random.Random, now: datetime,
@@ -863,7 +906,7 @@ def _tape_asset(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], r
                 continue
         if desk is not None:  # a desk acts on its own view: it sells only what it holds
             if side == "sell" and held.get((desk.id, asset.id), 0) <= 0:
-                _sell_debt[debt_key] = _sell_debt.get(debt_key, 0) + value
+                _add_debt(debt_key, value, asset)
                 continue
             bot = desk
         else:
@@ -871,7 +914,7 @@ def _tape_asset(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], r
             # likelier), so selling pressure is real.
             sellers = [b for b in group if held.get((b.id, asset.id), 0) > 0]
             if side == "sell" and not sellers:
-                _sell_debt[debt_key] = _sell_debt.get(debt_key, 0) + value
+                _add_debt(debt_key, value, asset)
                 continue  # nothing to sell (no short selling)
             if side == "sell":
                 bot = rng.choices(sellers, weights=[held[(b.id, asset.id)] * bot_league.conviction(b.username)
@@ -882,7 +925,7 @@ def _tape_asset(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], r
             want = max(1, int(value // price))
             qty = min(held[(bot.id, asset.id)], want)
             if qty < want:
-                _sell_debt[debt_key] = _sell_debt.get(debt_key, 0) + (want - qty) * price
+                _add_debt(debt_key, (want - qty) * price, asset)
         else:
             # Holding cap: a bot holds at most twice its starting block of a stock, so it can buy
             # about as much as it can sell. With unlimited buying (cash and refills) but selling

@@ -94,8 +94,8 @@ def chain(db: Session, asset_id: int) -> dict:
 def buy(db: Session, user: User, asset_id: int, kind: str, strike: int, expiry_label: str, contracts: int) -> OptionPosition:
     if user.status != "active":
         raise AppError(403, "ACCOUNT_RESTRICTED", "이 계정은 거래가 제한되어 있어요")
-    if kind not in ("call", "put") or not 1 <= contracts <= 1_000:
-        raise AppError(422, "INVALID_ORDER", "콜/풋과 계약 수(1~1,000)를 확인해 주세요")
+    if kind not in ("call", "put") or contracts < 1:
+        raise AppError(422, "INVALID_ORDER", "콜/풋과 계약 수를 확인해 주세요")
     a = db.get(MarketAsset, asset_id)
     if a is None or a.trading_status != "active":
         raise AppError(409, "NOT_TRADABLE", "지금은 옵션을 살 수 없는 종목이에요")

@@ -23,7 +23,6 @@ FIXED_RATE_BPS = 500  # 5% a year
 MARGIN_BPS = 2_000  # 20% of the notional (5x)
 FEE_BPS = 5
 MAINTENANCE = 0.8
-MAX_NOTIONAL = 500_000_000
 MAX_OPEN = 10
 
 
@@ -43,8 +42,8 @@ def pnl(s: SwapPosition, receive_price: int, pay_price: int | None, now: datetim
 def open_swap(db: Session, user: User, receive_id: int, pay_id: int | None, notional: int) -> SwapPosition:
     if user.status != "active":
         raise AppError(403, "ACCOUNT_RESTRICTED", "이 계정은 거래가 제한되어 있어요")
-    if not 100_000 <= notional <= MAX_NOTIONAL:
-        raise AppError(422, "INVALID_NOTIONAL", f"명목금액은 100,000~{MAX_NOTIONAL:,} 크레딧이에요")
+    if notional < 100_000:
+        raise AppError(422, "INVALID_NOTIONAL", "명목금액은 100,000 크레딧 이상이에요")
     if pay_id is not None and pay_id == receive_id:
         raise AppError(422, "SAME_ASSET", "서로 다른 두 종목을 골라 주세요")
     a = db.get(MarketAsset, receive_id)

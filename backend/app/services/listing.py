@@ -471,7 +471,7 @@ def requote_market_maker(db: Session, asset_id: int) -> dict:
     # (a pull on every requote, many times an hour, used to drag every move back: a box).
     far = abs(last - fair) * 10_000 > fair * s.mm_anchor_band_bps
     centre = (last * s.mm_follow_bps + fair * (10_000 - s.mm_follow_bps)) // 10_000 if far else last
-    lo, hi = krx.limits(asset.reference_price, price_band(db, asset))  # 하한가 / 상한가
+    lo, hi = krx.asset_limits(asset, price_band(db, asset))  # 하한가 / 상한가 (상장 첫날 −40% / +300%)
     centre = min(max(centre, lo), hi)
     fund_market_maker(db, mm)
     account = lock_account(db, mm.id)
