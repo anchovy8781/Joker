@@ -33,3 +33,13 @@ jobs:
             done
           done
           echo "non-200 responses: $bad"
+      - name: Which version is deployed
+        run: |
+          BASE=https://youtube-exchange-q5e4.onrender.com
+          curl -sS -m 60 "$BASE/api/assets/17" | jq -c '{listed_by, tick_size, upper_limit, shares_outstanding}' || true
+          html=$(curl -sS -m 60 "$BASE/assets/17" || true)
+          echo "$html" | grep -o '/_next/static/[^"]*' | sort -u | head -40
+          for js in $(echo "$html" | grep -o '/_next/static/chunks/app/assets/[^"]*page[^"]*\.js' | sort -u); do
+            echo "== $js"; curl -sS -m 60 "$BASE$js" | grep -o '주문창 닫기\|투자자별 수급\|상장자\|주가 예측' | sort | uniq -c
+          done
+          curl -sSI -m 60 "$BASE/" | grep -i 'cache-control\|x-render\|age:\|etag' || true
