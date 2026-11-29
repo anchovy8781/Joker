@@ -43,3 +43,14 @@ jobs:
             echo "== $js"; curl -sS -m 60 "$BASE$js" | grep -o '주문창 닫기\|투자자별 수급\|상장자\|주가 예측' | sort | uniq -c
           done
           curl -sSI -m 60 "$BASE/" | grep -i 'cache-control\|x-render\|age:\|etag' || true
+      - name: Newest stock in detail
+        run: |
+          BASE=https://youtube-exchange-q5e4.onrender.com
+          id=$(jq -r 'max_by(.id).id' assets.json)
+          sid=$(jq -r '.[] | select(.symbol=="SEOULLIVE") | .id' assets.json); [ -n "$sid" ] && id=$sid
+          echo "asset $id"
+          curl -sS -m 60 "$BASE/api/assets/$id" | jq -c '{symbol, current_price, reference_price, previous_price, trading_status, vi_until, vi_kind, last_trade_at, volume_24h, trades_24h}'
+          curl -sS -m 60 "$BASE/api/assets/$id/orderbook" | jq -c '{bids: .bids[:6], asks: .asks[:6]}'
+          curl -sS -m 60 "$BASE/api/assets/$id/trades?limit=15" | jq -c '.[] | {p: .execution_price, q: .quantity, side: .taker_side, at: .executed_at}'
+          curl -sS -m 60 "$BASE/api/assets/$id/auction" | jq -c .
+          curl -sS -m 60 "$BASE/api/system/status" | jq -c '.market_activity, .last_jobs.mm_requote'
