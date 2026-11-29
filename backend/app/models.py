@@ -111,7 +111,8 @@ class LedgerEntry(Base):
             "entry_type IN ('signup_grant','trade_buy','trade_sell','trade_fee',"
             "'admin_adjustment','correction','mission_reward','donation_sent','donation_received',"
             "'admin_grant','listing_fee','listing_fee_refund','system_funding','product_buy','product_sell',"
-            "'futures_margin','futures_settle')",
+            "'futures_margin','futures_settle','option_premium','option_payout','swap_margin','swap_settle',"
+            "'product_distribution')",
             name="ck_ledger_entry_type",
         ),
         Index(
@@ -748,7 +749,58 @@ class Product(Base):
     description: Mapped[str] = mapped_column(String(300), nullable=False)
     basket: Mapped[list] = mapped_column(JSONB, nullable=False)  # [{"asset_id": .., "qty": float}]
     base_nav: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    state: Mapped[dict | None] = mapped_column(JSONB)  # ETN / 커버드콜 / 원자재: the running NAV and its inputs
     created_at: Mapped[datetime] = _now()
+
+
+class ProductBar(Base):
+    __tablename__ = "product_bars"
+
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    open: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    high: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    low: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    close: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class OptionPosition(Base):
+    """옵션: a bought call or put on a stock, cash-settled at expiry (services/options.py)."""
+
+    __tablename__ = "option_positions"
+
+    id: Mapped[int] = _pk()
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("market_assets.id"), nullable=False)
+    kind: Mapped[str] = mapped_column(String(4), nullable=False)
+    strike: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    expiry: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    contracts: Mapped[int] = mapped_column(Integer, nullable=False)
+    premium_paid: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    status: Mapped[str] = mapped_column(String(8), nullable=False, server_default="open")
+    payout: Mapped[int | None] = mapped_column(BigInteger)
+    opened_at: Mapped[datetime] = _now()
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SwapPosition(Base):
+    """스왑: receive one stock's return, pay a fixed rate (TRS) or another stock's return."""
+
+    __tablename__ = "swap_positions"
+
+    id: Mapped[int] = _pk()
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    receive_asset_id: Mapped[int] = mapped_column(ForeignKey("market_assets.id"), nullable=False)
+    pay_asset_id: Mapped[int | None] = mapped_column(ForeignKey("market_assets.id"))
+    fixed_rate_bps: Mapped[int | None] = mapped_column(Integer)
+    notional: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    receive_entry: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    pay_entry: Mapped[int | None] = mapped_column(BigInteger)
+    margin: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    status: Mapped[str] = mapped_column(String(10), nullable=False, server_default="open")
+    pnl: Mapped[int | None] = mapped_column(BigInteger)
+    opened_at: Mapped[datetime] = _now()
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ProductPosition(Base):

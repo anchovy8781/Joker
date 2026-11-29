@@ -104,6 +104,7 @@ def run(db: Session, budget_seconds: float = 20.0) -> dict:
     out["bars"] = db.execute(text("DELETE FROM market_bars WHERE interval = '1m' AND timestamp < :c"),
                              {"c": now - timedelta(days=s.bar_1m_retention_days)}).rowcount
     db.execute(text("DELETE FROM rate_limits WHERE window_start < :c"), {"c": now - timedelta(days=1)})
+    db.execute(text("DELETE FROM product_bars WHERE ts < :c"), {"c": now - timedelta(days=s.bar_1m_retention_days)})
     out["jobs"] = db.execute(text("DELETE FROM jobs WHERE status IN ('succeeded', 'failed') AND finished_at < :c"),
                              {"c": now - timedelta(days=3)}).rowcount
     db.commit()

@@ -67,6 +67,12 @@ def _round() -> None:
             from app.services import futures
 
             futures.liquidate_due(db)
+            from app.services import options, products, swaps
+
+            swaps.liquidate_due(db)
+            options.settle_due(db)
+            products.ensure_derivative_products(db)
+            products.tick(db)  # 원자재 prices, ETN / 커버드콜 NAVs, product bars
             db.commit()
         if time.monotonic() - _last_products >= 300:  # launch 금융상품 whose criteria are now met
             _last_products = time.monotonic()

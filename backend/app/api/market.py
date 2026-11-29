@@ -456,15 +456,10 @@ def leaderboard(limit: int = Query(default=50, ge=1, le=200), db: Session = Depe
         "ORDER BY a.cash_balance + COALESCE(SUM(p.quantity * m.current_price), 0) DESC, u.id ASC "
         "LIMIT :l"
     ), {"l": limit}).all()
-    from app.services import products
+    from app.services.holdings import extra_value
 
     ids = dict(db.execute(text("SELECT COALESCE(nickname, username), id FROM users WHERE role = 'user'")).all())
-    from app.services import futures
-
-    uids = [ids[u] for u, _, _ in rows if u in ids]
-    extra = products.holdings_value(db, uids)
-    for uid, v in futures.open_value(db, uids).items():
-        extra[uid] = extra.get(uid, 0) + v
+    extra = extra_value(db, [ids[u] for u, _, _ in rows if u in ids])
     rows = sorted([(u, c, int(pv) + extra.get(ids.get(u), 0)) for u, c, pv in rows], key=lambda r: -(r[1] + r[2]))
     return [
         LeaderboardRow(rank=i + 1, username=u, cash_balance=c, positions_value=int(pv),

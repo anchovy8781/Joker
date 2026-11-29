@@ -18,6 +18,7 @@ const TABS = [
 ];
 const MORE = [
   { href: "/products", label: "금융상품", icon: "coin" },
+  { href: "/derivatives", label: "파생상품", icon: "layers" },
   { href: "/missions", label: "미션", icon: "target" },
   { href: "/donations", label: "기부함", icon: "gift" },
   { href: "/listings", label: "상장 요청", icon: "edit" },

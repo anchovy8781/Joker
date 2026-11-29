@@ -384,3 +384,77 @@ def close_futures(position_id: int, user: User = Depends(require_user), db: Sess
 
     uid = user.id
     return run_in_transaction(db, lambda s: futures.close_position(s, s.get(User, uid), position_id))
+
+
+# ---------------------------------------------------------------- 옵션 · 스왑 (services/options.py, swaps.py)
+@router.get("/products/{product_id}/history")
+def product_history(product_id: int, hours: int = Query(default=24, ge=1, le=168), db: Session = Depends(get_db)):
+    from app.services import products
+
+    return products.history(db, product_id, hours)
+
+
+@router.get("/options/{asset_id}/chain")
+def option_chain(asset_id: int, db: Session = Depends(get_db)):
+    from app.services import options
+
+    return options.chain(db, asset_id)
+
+
+@router.get("/options")
+def my_options(asset_id: int | None = None, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from app.services import options
+
+    return options.mine(db, user, asset_id)
+
+
+@router.post("/options", status_code=201)
+def buy_option(body: dict, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from app.services import options
+
+    uid = user.id
+    try:
+        asset_id, strike, n = int(body["asset_id"]), int(body["strike"]), int(body["contracts"])
+    except (KeyError, TypeError, ValueError):
+        raise AppError(422, "INVALID_ORDER", "종목, 행사가, 계약 수를 확인해 주세요")
+    p = run_in_transaction(db, lambda s: options.buy(s, s.get(User, uid), asset_id, str(body.get("kind")), strike,
+                                                     str(body.get("expiry")), n))
+    return {"id": p.id, "premium_paid": p.premium_paid, "expiry": p.expiry}
+
+
+@router.post("/options/{position_id}/sell")
+def sell_option(position_id: int, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from app.services import options
+
+    uid = user.id
+    return run_in_transaction(db, lambda s: options.sell(s, s.get(User, uid), position_id))
+
+
+@router.get("/swaps")
+def my_swaps(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from app.services import swaps
+
+    return {"fixed_rate_pct": swaps.FIXED_RATE_BPS / 100, "margin_pct": swaps.MARGIN_BPS / 100,
+            "items": swaps.mine(db, user)}
+
+
+@router.post("/swaps", status_code=201)
+def open_swap(body: dict, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from app.services import swaps
+
+    uid = user.id
+    try:
+        receive, notional = int(body["receive_asset_id"]), int(body["notional"])
+        pay = int(body["pay_asset_id"]) if body.get("pay_asset_id") else None
+    except (KeyError, TypeError, ValueError):
+        raise AppError(422, "INVALID_ORDER", "종목과 명목금액을 확인해 주세요")
+    s = run_in_transaction(db, lambda x: swaps.open_swap(x, x.get(User, uid), receive, pay, notional))
+    return {"id": s.id, "margin": s.margin}
+
+
+@router.post("/swaps/{swap_id}/close")
+def close_swap(swap_id: int, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from app.services import swaps
+
+    uid = user.id
+    return run_in_transaction(db, lambda s: swaps.close_swap(s, s.get(User, uid), swap_id))
