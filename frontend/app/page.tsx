@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useAuth } from "@/components/AuthProvider";
 import { ChangeText, channelName } from "@/components/AssetRow";
 import { ChannelAvatar } from "@/components/ChannelAvatar";
+import { NewsFeed, NicknameNudge } from "@/components/Fun";
 import { Sparkline } from "@/components/Sparkline";
 import { TierBadge } from "@/components/TierBadge";
 import { Empty, ErrorBox, PnL } from "@/components/ui";
@@ -92,7 +93,14 @@ export default function Home() {
           <Link href="/register" className="btn-primary mt-5 block py-3.5 text-center text-base">무료로 시작하기</Link>
         </div>
       ) : null}
+      <NicknameNudge />
+      {user && (
+        <Link href="/missions" className="flex items-center justify-between rounded-3xl bg-gradient-to-r from-amber-500/20 to-pink-500/15 px-5 py-4">
+          <span className="font-bold">🎰 오늘의 룰렛 · 🔮 주가 예측</span><span className="text-sm text-muted">하러 가기 ›</span>
+        </Link>
+      )}
       <ErrorBox error={assets.error} />
+      <NewsFeed limit={6} />
 
       <section>
         <h2 className="mb-3 px-1 text-xl font-bold">오늘 상승률 TOP 5</h2>

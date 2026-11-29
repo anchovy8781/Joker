@@ -4,7 +4,7 @@ import re
 import unicodedata
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -71,7 +71,7 @@ def post_event(db: Session, user: User, room: str, kind: str, ref_id: int, text:
 
 def list_messages(db: Session, room: str, after_id: int = 0, limit: int = 50) -> list[dict]:
     validate_room(db, room)
-    q = (select(ChatMessage, User.username).join(User, User.id == ChatMessage.user_id)
+    q = (select(ChatMessage, func.coalesce(User.nickname, User.username)).join(User, User.id == ChatMessage.user_id)
          .where(ChatMessage.room == room, ChatMessage.hidden_at.is_(None)))
     if after_id:
         q = q.where(ChatMessage.id > after_id).order_by(ChatMessage.id.asc()).limit(limit)

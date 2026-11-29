@@ -10,7 +10,7 @@ import { useApi } from "@/lib/hooks";
 export default function Leaderboard() {
   const { user } = useAuth();
   const { data, error } = useApi<LeaderRow[]>("/api/leaderboard?limit=100", 30_000);
-  const mine = data?.find((r) => r.username === user?.username);
+  const mine = data?.find((r) => r.username === (user?.nickname || user?.username));
   return (
     <div className="space-y-3">
       <div>
@@ -27,7 +27,7 @@ export default function Leaderboard() {
       {!data ? <Empty>불러오는 중…</Empty> : data.length === 0 ? <Empty>아직 참가자가 없어요</Empty> : (
         <ol className="space-y-2">
           {data.map((r) => (
-            <li key={r.username} className={`flex items-center gap-3 rounded-3xl px-4 py-3 ${r.username === user?.username ? "bg-panel2" : "bg-panel"}`}>
+            <li key={r.username} className={`flex items-center gap-3 rounded-3xl px-4 py-3 ${r.username === (user?.nickname || user?.username) ? "bg-panel2" : "bg-panel"}`}>
               <span className="w-8 text-center text-lg font-bold">{r.rank <= 3 ? ["🥇", "🥈", "🥉"][r.rank - 1] : r.rank}</span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 truncate font-bold">{r.username} <TierBadge tier={r.tier} /></div>

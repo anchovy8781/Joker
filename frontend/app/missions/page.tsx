@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
+import { PredictionHistory, RouletteCard } from "@/components/Fun";
 import { Card, Empty, LoginPrompt } from "@/components/ui";
 import { api, ApiError, type Mission } from "@/lib/api";
 import { credits } from "@/lib/format";
@@ -37,6 +38,8 @@ export default function Missions() {
   const claimableNow = (data ?? []).filter((m) => m.claimable);
   return (
     <div className="space-y-4">
+      <RouletteCard />
+      <PredictionHistory />
       {claimableNow.length > 0 && (
         <button className="btn-primary w-full py-3 text-base" disabled={busy !== null}
           onClick={async () => { for (const m of claimableNow) await claim(m.code); }}>

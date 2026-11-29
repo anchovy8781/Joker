@@ -97,7 +97,7 @@ export function Nav() {
             </div>
             {user && (
               <button className="btn-ghost mt-3 w-full py-2" onClick={async () => { setMore(false); await logout(); router.push("/"); }}>
-                로그아웃 ({user.username})
+                로그아웃 ({user.nickname || user.username})
               </button>
             )}
           </div>

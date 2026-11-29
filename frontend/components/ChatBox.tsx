@@ -132,7 +132,7 @@ export function ChatBox({ room, height = "h-[55vh]" }: { room: string; height?: 
         role="log" aria-live="polite" aria-label="채팅 메시지">
         {messages.length === 0 && <p className="py-8 text-center text-sm text-muted">아직 메시지가 없어요. 첫 인사를 남겨보세요!</p>}
         {messages.map((m) => {
-          const mine = m.username === user?.username;
+          const mine = m.username === (user?.nickname || user?.username);
           const time = new Date(m.created_at).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
           if (m.kind === "donation") {
             return (

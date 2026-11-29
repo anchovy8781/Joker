@@ -13,6 +13,7 @@ import { ChannelAvatar } from "@/components/ChannelAvatar";
 import { LivePanel } from "@/components/LivePanel";
 import { MyOrders } from "@/components/MyOrders";
 import { InvestorFlow } from "@/components/InvestorFlow";
+import { PredictionCard } from "@/components/Fun";
 import { ChannelGrowth } from "@/components/ChannelGrowth";
 import { PriceAlerts } from "@/components/PriceAlerts";
 import { Card, Change, DemoBadge, Empty, ErrorBox, FreshnessBadge, TradingBadge } from "@/components/ui";
@@ -118,6 +119,7 @@ export default function AssetPage() {
           <span>하한가 <span className="text-down">{credits(a.lower_limit)}</span></span>
           <span>거래대금 {compact(a.turnover_24h)}</span>
           {held > 0 && <span className="font-semibold text-text">보유 {credits(held)}주</span>}
+          {a.listed_by && <span>상장자 <b className="text-text">{a.listed_by}</b></span>}
         </div>
       </div>
       {a.fee_surcharge_reason && (
@@ -175,6 +177,7 @@ export default function AssetPage() {
               <CandleChart bars={bars.data ?? []} interval={chartInterval} profile={show.profile ? profile.data : null} show={show} />
             </Card>
 
+            <PredictionCard assetId={a.id} price={a.current_price} />
             <LivePanel assetId={a.id} />
           </div>
           <div className={`${tabCls("info")} space-y-4`}>

@@ -55,6 +55,7 @@ class User(Base):
 
     id: Mapped[int] = _pk()
     username: Mapped[str] = mapped_column(String(32), nullable=False)
+    nickname: Mapped[str | None] = mapped_column(String(16))  # shown instead of the login name when set
     normalized_username: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)
     password_hash: Mapped[str | None] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(16), nullable=False, server_default="user")
@@ -730,6 +731,36 @@ class PriceAlert(Base):
     created_at: Mapped[datetime] = _now()
     triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     canceled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Prediction(Base):
+    """주가 예측: will this stock be higher or lower when the time is up?"""
+
+    __tablename__ = "predictions"
+
+    id: Mapped[int] = _pk()
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("market_assets.id"), nullable=False)
+    direction: Mapped[str] = mapped_column(String(4), nullable=False)
+    start_price: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    end_price: Mapped[int | None] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(8), nullable=False, server_default="open")
+    reward: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    created_at: Mapped[datetime] = _now()
+    resolve_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class RouletteSpin(Base):
+    """출석 룰렛: one spin per account per Korean day."""
+
+    __tablename__ = "roulette_spins"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    prize: Mapped[str] = mapped_column(String(16), nullable=False)
+    amount: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    created_at: Mapped[datetime] = _now()
 
 
 class AppSetting(Base):

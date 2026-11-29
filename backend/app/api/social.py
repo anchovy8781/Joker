@@ -5,6 +5,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.errors import AppError
 from app.db import get_db, run_in_transaction
 from app.models import AutoOrder, Notification, User
 from app.schemas import (
@@ -32,7 +33,7 @@ def chat_messages(room: str, after_id: int = Query(default=0, ge=0),
 def chat_post(room: str, body: ChatIn, user: User = Depends(require_user), db: Session = Depends(get_db)):
     msg = chat.post_message(db, user, room, body.body)
     db.commit()
-    return {"id": msg.id, "room": msg.room, "username": user.username, "body": msg.body,
+    return {"id": msg.id, "room": msg.room, "username": user.nickname or user.username, "body": msg.body,
             "created_at": msg.created_at}
 
 
@@ -256,3 +257,60 @@ def donate(body: DonationIn, request: Request, user: User = Depends(require_user
     d = run_in_transaction(db, lambda s: donations.donate(s, s.get(User, uid), body.recipient, body.amount,
                                                            body.message, _rid(request)))
     return {"id": d.id, "amount": d.amount, "box": donations.box_status(db, uid)}
+
+
+# ---------------------------------------------------------------- 재미 요소 (services/fun.py)
+@router.post("/me/nickname")
+def set_my_nickname(body: dict, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from app.security import hit_rate_limit
+    from app.services import fun
+
+    hit_rate_limit(f"nickname:user:{user.id}", 5, 86_400)
+    uid = user.id
+    nick = run_in_transaction(db, lambda s: fun.set_nickname(s, s.get(User, uid), str((body or {}).get("nickname") or "")))
+    return {"nickname": nick}
+
+
+@router.get("/fun/roulette")
+def roulette(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from app.services import fun
+
+    return fun.roulette_status(db, user)
+
+
+@router.post("/fun/roulette/spin")
+def roulette_spin(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from app.services import fun
+
+    uid = user.id
+    return run_in_transaction(db, lambda s: fun.spin_roulette(s, s.get(User, uid)))
+
+
+@router.get("/predictions")
+def my_predictions(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from app.services import fun
+
+    out = fun.my_predictions(db, user)
+    db.commit()  # results judged on the way
+    return out
+
+
+@router.post("/predictions", status_code=201)
+def make_prediction(body: dict, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from app.services import fun
+
+    uid = user.id
+    try:
+        asset_id = int((body or {}).get("asset_id"))
+    except (TypeError, ValueError):
+        raise AppError(422, "INVALID_ASSET", "종목을 골라 주세요")
+    p = run_in_transaction(db, lambda s: fun.predict(s, s.get(User, uid), asset_id, str((body or {}).get("direction"))))
+    return {"id": p.id, "direction": p.direction, "start_price": p.start_price, "resolve_at": p.resolve_at}
+
+
+@router.get("/news")
+def market_news(limit: int = Query(default=30, ge=1, le=60), db: Session = Depends(get_db)):
+    """시장 뉴스: headlines from what actually happened on the exchange."""
+    from app.services import fun
+
+    return fun.news(db, limit)

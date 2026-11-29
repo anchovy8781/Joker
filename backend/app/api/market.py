@@ -25,6 +25,7 @@ from app.models import (
     PriceUpdate,
     ReconciliationRun,
     Trade,
+    User,
 )
 from app.schemas import AssetOut, BarOut, BookLevel, LeaderboardRow, MetricPoint, OrderBookOut, TradeOut
 from app.security import utcnow
@@ -83,7 +84,11 @@ def _get_asset(db: Session, asset_id: int) -> tuple[MarketAsset, Channel]:
 @router.get("/assets/{asset_id}", response_model=AssetOut)
 def get_asset(asset_id: int, db: Session = Depends(get_db)):
     a, c = _get_asset(db, asset_id)
-    return asset_out(a, c, activity_24h(db, [a.id]).get(a.id, (0, 0, 0)))
+    out = asset_out(a, c, activity_24h(db, [a.id]).get(a.id, (0, 0, 0)))
+    from app.services.fun import display_name
+
+    out.listed_by = display_name(db.get(User, c.requested_by)) if c.requested_by else "운영자"
+    return out
 
 
 @router.get("/assets/{asset_id}/live")
@@ -430,13 +435,13 @@ def leaderboard(limit: int = Query(default=50, ge=1, le=200), db: Session = Depe
     """Equity = cash (incl. reserved) + Σ quantity × current market price, computed server-side."""
     grant = get_settings().signup_grant
     rows = db.execute(text(
-        "SELECT u.username, a.cash_balance, "
+        "SELECT COALESCE(u.nickname, u.username), a.cash_balance, "
         "COALESCE(SUM(p.quantity * m.current_price), 0) AS pv "
         "FROM users u JOIN accounts a ON a.user_id = u.id "
         "LEFT JOIN positions p ON p.user_id = u.id AND p.quantity > 0 "
         "LEFT JOIN market_assets m ON m.id = p.asset_id "
         "WHERE u.role = 'user' AND u.status <> 'suspended' "
-        "GROUP BY u.id, u.username, a.cash_balance "
+        "GROUP BY u.id, u.username, u.nickname, a.cash_balance "
         "ORDER BY a.cash_balance + COALESCE(SUM(p.quantity * m.current_price), 0) DESC, u.id ASC "
         "LIMIT :l"
     ), {"l": limit}).all()

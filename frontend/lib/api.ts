@@ -87,6 +87,7 @@ export function newIdempotencyKey(): string {
 export type User = {
   id: number;
   username: string;
+  nickname?: string | null;
   role: "user" | "admin";
   status: string;
   risk_level: string;
@@ -145,6 +146,7 @@ export type Asset = {
   lower_limit: number; // 하한가
   vi_until: string | null; // 변동성완화장치: 단일가 매매 until
   vi_kind: "static" | "dynamic" | null;
+  listed_by?: string | null; // 상장자 (nickname), on the stock page
 };
 
 export type Bar = { timestamp: string; open_price: number; high_price: number; low_price: number; close_price: number; volume: number };

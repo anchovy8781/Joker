@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
+import { NicknameForm } from "@/components/Fun";
 import { Card, DemoBadge, Empty, ErrorBox, LoginPrompt, PnL } from "@/components/ui";
 import { api, ApiError, type Account, type LedgerEntry, type MyTrade, type Order, type Position } from "@/lib/api";
 import { credits, dateTime, orderStatusLabel, reasonLabel, signed } from "@/lib/format";
@@ -176,6 +177,7 @@ export default function Portfolio() {
         </Card>
       )}
 
+      {tab === "account" && <Card title="닉네임"><NicknameForm /></Card>}
       {tab === "account" && <AccountTab risk={risk.data} reload={risk.reload} />}
     </div>
   );

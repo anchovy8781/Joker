@@ -31,6 +31,7 @@ class LoginIn(Strict):
 class UserOut(Out):
     id: int
     username: str
+    nickname: str | None = None
     role: str
     status: str
     risk_level: str
@@ -94,6 +95,7 @@ class AssetOut(BaseModel):
     lower_limit: int = 0  # 하한가
     vi_until: datetime | None = None  # 변동성완화장치: call auction until this time
     vi_kind: str | None = None  # 'static' | 'dynamic'
+    listed_by: str | None = None  # 상장자: the requester's nickname ("운영자" for admin listings); detail only
 
 
 class MetricPoint(BaseModel):
