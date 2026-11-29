@@ -16,7 +16,7 @@ from app.services import channel_lookup
 from app.services.ledger import lock_account, post_entry
 from app.services.listing import register_channel
 from app.services.notify import notify
-from app.services.youtube import ProviderError, YouTubeDataAPIProvider
+from app.services.youtube import get_api_provider, ProviderError, YouTubeDataAPIProvider
 
 KST = ZoneInfo("Asia/Seoul")
 
@@ -101,7 +101,8 @@ def refund_ticket(db: Session, channel: Channel) -> bool:
 
 
 def submit(db: Session, user: User, channel_ref: str, note: str | None,
-           api: YouTubeDataAPIProvider | None, request_id: str | None, use_ticket: bool | None = None) -> Channel:
+           api: YouTubeDataAPIProvider | None, request_id: str | None, use_ticket: bool | None = None,
+           special_reason: str | None = None) -> Channel:
     s = get_settings()
     if user.status != "active":
         raise AppError(403, "ACCOUNT_RESTRICTED", "Restricted accounts cannot request listings")
@@ -129,6 +130,7 @@ def submit(db: Session, user: User, channel_ref: str, note: str | None,
     hit_rate_limit(f"listing_req:user:{user.id}", *get_settings().rl_listing_requests_per_user)
     title = title or value
     fetched = None
+    special: str | None = None
     if api is not None:  # verify the channel exists and take its official title
         try:
             fetched = api.fetch_channels([value])
@@ -139,9 +141,13 @@ def submit(db: Session, user: User, channel_ref: str, note: str | None,
             if snap is None:
                 raise AppError(404, "CHANNEL_NOT_FOUND", "YouTube에서 채널을 찾을 수 없습니다")
             title = snap.title
-            ok = channel_lookup.eligibility(snap.subscriber_count)  # 너무 무명 채널은 상장 불가
+            ok = channel_lookup.eligibility(snap.subscriber_count)  # 너무 무명 채널은 특별승인이 필요해요
             if not ok["eligible"]:
-                raise AppError(422, "CHANNEL_TOO_SMALL", ok["reason"], {"min_subscribers": ok["min_subscribers"]})
+                reason = (special_reason or "").strip()
+                if len(reason) < 10:
+                    raise AppError(422, "CHANNEL_TOO_SMALL", ok["reason"] + " · 특별승인을 신청하려면 사유(10자 이상)를 적어 주세요",
+                                   {"min_subscribers": ok["min_subscribers"], "special_possible": True})
+                special = reason
     # Serialise the global daily cap, then re-count inside the lock.
     db.execute(text("SELECT pg_advisory_xact_lock(hashtext('yex_listing_requests'))"))
     if not ticket and window_status(db)["limit_reached"]:
@@ -150,6 +156,8 @@ def submit(db: Session, user: User, channel_ref: str, note: str | None,
                           category=None, actor_id=user.id, request_id=request_id,
                           requested_by=user.id, request_note=(note or None))
     kind, ref = channel_lookup.parse_channel_ref(channel_ref)
+    if special:
+        ch.special_request, ch.special_reason = True, special[:500]
     if kind == "handle":
         ch.handle = ref
     if api is not None and fetched is not None and value in fetched.snapshots:
@@ -174,7 +182,8 @@ def submit(db: Session, user: User, channel_ref: str, note: str | None,
                    actor_id=user.id, memo=f"Listing request fee: {title}")
     # Remote approval: every administrator gets a notification that links to the approval screen.
     for admin_id in db.execute(select(User.id).where(User.role == "admin", User.status == "active")).scalars():
-        notify(db, admin_id, "listing_request", "새 상장 요청", f"{user.username}: {title}", "/admin?tab=listing")
+        notify(db, admin_id, "listing_request", "무명 채널 특별승인 요청" if special else "새 상장 요청",
+               f"{user.username}: {title}" + (f" · 사유: {special[:60]}" if special else ""), "/admin?tab=listing")
     return ch
 
 
@@ -183,4 +192,71 @@ def mine(db: Session, user: User) -> list[dict]:
     return [{"id": c.id, "youtube_channel_id": c.youtube_channel_id, "title": c.title,
              "listing_status": c.listing_status, "created_at": c.created_at, "note": c.request_note,
              "fee_paid": -fee.amount if (fee := _fee_paid(db, c.id)) else 0,
-             "ticket_used": c.listing_ticket_used} for c in rows]
+             "ticket_used": c.listing_ticket_used, "special_request": c.special_request,
+             "special_approved": c.special_approved} for c in rows]
+
+
+def grant(db: Session, ch: Channel, admin: User, reason: str, special: bool, request_id: str | None) -> Channel:
+    """승인 by an administrator: the requester may now list the channel themselves. A channel under the
+    subscriber minimum can only be granted as a 특별승인 (special=True), which is audited."""
+    from app.services.audit import write_audit
+
+    if ch.listing_status != "pending":
+        raise AppError(409, "INVALID_LISTING_STATE", f"이미 {ch.listing_status} 상태예요")
+    subs = None
+    try:
+        with db.begin_nested():
+            subs = channel_lookup.prefetch(db, ch, get_api_provider())
+    except Exception:
+        subs = None
+    ok = channel_lookup.eligibility(subs)
+    if not ok["eligible"]:
+        if not special:
+            raise AppError(422, "CHANNEL_TOO_SMALL", ok["reason"] + " · 특별승인으로만 승인할 수 있어요",
+                           {"min_subscribers": ok["min_subscribers"], "special_possible": True})
+        ch.special_approved = True
+    now = utcnow()
+    ch.listing_status, ch.approved_by, ch.approved_at = "approved", admin.id, now
+    write_audit(db, "listing.grant", actor_id=admin.id, target_type="channel", target_id=ch.id, request_id=request_id,
+                metadata={"reason": reason, "special": ch.special_approved, "subscribers": subs,
+                          "requested_by": ch.requested_by})
+    if ch.requested_by:
+        notify(db, ch.requested_by, "listing_granted",
+               "특별승인됨 — 직접 상장해 보세요" if ch.special_approved else "상장 승인 — 직접 상장해 보세요",
+               f"'{ch.title}' 상장이 승인됐어요. 상장 요청 화면에서 '상장하기'를 누르면 공모가 시작돼요.", "/listings")
+    db.flush()
+    return ch
+
+
+def list_approved(db: Session, user: User, channel_id: int, symbol: str | None, request_id: str | None):
+    """The requester lists their approved channel: the terms come from the channel's public numbers (as
+    in a one-touch listing), the 공모 auction opens, and the listing is recorded under the approving
+    administrator with the requester named."""
+    from app.services import listing
+    from app.services.audit import write_audit
+
+    ch = db.execute(select(Channel).where(Channel.id == channel_id).with_for_update()).scalar_one_or_none()
+    if ch is None or ch.requested_by != user.id:
+        raise AppError(404, "NOT_FOUND", "내가 신청한 채널이 아니에요")
+    if ch.listing_status != "approved" or ch.approved_by is None:
+        raise AppError(409, "NOT_APPROVED", "아직 승인되지 않은 채널이에요" if ch.listing_status == "pending"
+                       else f"상장할 수 없는 상태예요 ({ch.listing_status})")
+    if user.status != "active":
+        raise AppError(403, "ACCOUNT_RESTRICTED", "이 계정은 거래가 제한되어 있어요")
+    subs = None
+    try:
+        with db.begin_nested():
+            subs = channel_lookup.prefetch(db, ch, get_api_provider())
+    except Exception:
+        subs = None
+    ok = channel_lookup.eligibility(subs)
+    if not ok["eligible"] and not ch.special_approved:
+        raise AppError(422, "CHANNEL_TOO_SMALL", ok["reason"], {"min_subscribers": ok["min_subscribers"]})
+    sug = channel_lookup.suggest_listing(db, ch, subs)
+    wanted = symbol.strip().upper() if symbol else None
+    a = listing.approve_listing(db, channel_id=ch.id, symbol=wanted or sug["symbol"],
+                                initial_price=sug["initial_price"], shares_outstanding=sug["shares_outstanding"],
+                                actor_id=ch.approved_by, request_id=request_id)
+    write_audit(db, "listing.self_list", actor_id=user.id, target_type="asset", target_id=a.id, request_id=request_id,
+                metadata={"approved_by": ch.approved_by, "special": ch.special_approved, "symbol": a.symbol})
+    return a

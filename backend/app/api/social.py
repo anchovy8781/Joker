@@ -148,7 +148,7 @@ def claim_mission(code: str, request: Request, user: User = Depends(require_user
 def request_listing(body: ListingRequestIn, request: Request, user: User = Depends(require_user),
                     db: Session = Depends(get_db)):
     ch = listing_requests.submit(db, user, body.channel, body.note, get_api_provider(), _rid(request),
-                                 use_ticket=body.use_ticket)
+                                 use_ticket=body.use_ticket, special_reason=body.special_reason)
     db.commit()
     return {"id": ch.id, "youtube_channel_id": ch.youtube_channel_id, "title": ch.title,
             "listing_status": ch.listing_status}
@@ -186,6 +186,17 @@ def listing_preview(channel: str = Query(min_length=2, max_length=200), user: Us
 
     subs = out.get("subscriber_count") or channel_lookup.parse_count(out.get("subscriber_text"))
     return {**out, "listing_fee": get_settings().listing_fee, "terms": terms, **eligibility(subs)}
+
+
+@router.post("/listing-requests/{channel_id}/list", status_code=201)
+def list_my_channel(channel_id: int, body: dict, request: Request, user: User = Depends(require_user),
+                    db: Session = Depends(get_db)):
+    """승인된 상장 요청: the requester lists the channel themselves (the 공모 auction opens)."""
+    uid = user.id
+    a = run_in_transaction(db, lambda s: listing_requests.list_approved(
+        s, s.get(User, uid), channel_id, (body or {}).get("symbol"), _rid(request)))
+    return {"asset_id": a.id, "symbol": a.symbol, "initial_price": a.reference_price,
+            "shares_outstanding": a.shares_outstanding}
 
 
 @router.get("/listing-requests/tickets")

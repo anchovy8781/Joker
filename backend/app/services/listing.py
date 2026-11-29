@@ -143,7 +143,7 @@ def approve_listing(
     channel = db.execute(select(Channel).where(Channel.id == channel_id).with_for_update().execution_options(populate_existing=True)).scalar_one_or_none()
     if channel is None:
         raise AppError(404, "CHANNEL_NOT_FOUND", "Channel not found")
-    if channel.listing_status != "pending":
+    if channel.listing_status not in ("pending", "approved"):
         raise AppError(409, "INVALID_LISTING_STATE", f"Channel is {channel.listing_status}")
     symbol = symbol.upper()
     if not SYMBOL_RE.match(symbol):
@@ -222,7 +222,7 @@ def reject_listing(db: Session, channel_id: int, reason: str, actor_id: int, req
     channel = db.get(Channel, channel_id)
     if channel is None:
         raise AppError(404, "CHANNEL_NOT_FOUND", "Channel not found")
-    if channel.listing_status != "pending":
+    if channel.listing_status not in ("pending", "approved"):
         raise AppError(409, "INVALID_LISTING_STATE", f"Channel is {channel.listing_status}")
     channel.listing_status = "rejected"
     from app.services.listing_requests import refund_fee  # (circular at import time)

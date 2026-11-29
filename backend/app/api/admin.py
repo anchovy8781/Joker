@@ -6,7 +6,7 @@ import uuid
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session, aliased
 
 from app.api.serialize import freshness
@@ -42,7 +42,7 @@ from app.schemas import (
     UserStatusIn,
 )
 from app.security import require_admin, utcnow
-from app.services import channel_lookup, chat, runtime_settings, jobs, listing, reconciliation, risk
+from app.services import channel_lookup, listing_requests, chat, runtime_settings, jobs, listing, reconciliation, risk
 from app.services.audit import write_audit
 from app.services.ledger import lock_account, post_entry
 from app.services.youtube import get_api_provider
@@ -124,18 +124,24 @@ def resume(asset_id: int, body: ReasonIn, request: Request, admin: User = Depend
 
 @router.get("/channels")
 def channels(admin: User = Depends(require_admin), db: Session = Depends(get_db),
-             listing_status: Literal["pending", "listed", "rejected", "delisted"] | None = None):
+             listing_status: Literal["pending", "approved", "listed", "rejected", "delisted"] | None = None):
     requester = aliased(User)
     q = (select(Channel, MarketAsset, requester.username)
          .outerjoin(MarketAsset, MarketAsset.channel_id == Channel.id)
          .outerjoin(requester, requester.id == Channel.requested_by))
     if listing_status:
         q = q.where(Channel.listing_status == listing_status)
+    rows = db.execute(q.order_by(Channel.id)).all()
+    subs = dict(db.execute(text(
+        "SELECT DISTINCT ON (channel_id) channel_id, metric_value FROM channel_metrics "
+        "WHERE metric_type = 'subscriber_count' ORDER BY channel_id, observed_at DESC")).all())
     return [{"id": c.id, "youtube_channel_id": c.youtube_channel_id, "title": c.title,
              "handle": c.handle, "thumbnail_url": c.thumbnail_url,
              "data_source": c.data_source, "listing_status": c.listing_status,
              "data_quality_status": c.data_quality_status, "freshness": freshness(c).model_dump(),
-             "requested_by": req_name, "request_note": c.request_note,
+             "requested_by": req_name, "request_note": c.request_note, "special_request": c.special_request,
+             "special_reason": c.special_reason, "special_approved": c.special_approved,
+             "subscribers": subs.get(c.id), "approved_at": c.approved_at,
              "asset": None if a is None else {"id": a.id, "symbol": a.symbol,
                                                "trading_status": a.trading_status,
                                                "halt_reason": a.halt_reason,
@@ -143,7 +149,7 @@ def channels(admin: User = Depends(require_admin), db: Session = Depends(get_db)
                                                "current_price": a.current_price,
                                                "celebrity_until": a.celebrity_until,
                                                "new_video_until": a.new_video_until}}
-            for c, a, req_name in db.execute(q.order_by(Channel.id)).all()]
+            for c, a, req_name in rows]
 
 
 @router.post("/channels", status_code=201)
@@ -162,15 +168,21 @@ def register_channel(body: ChannelRegisterIn, request: Request, admin: User = De
 
 
 def _approve_with_suggestion(s: Session, ch: Channel, admin: User, request: Request, reason: str,
-                             celebrity: bool = False, symbol=None, price=None, shares=None):
+                             celebrity: bool = False, symbol=None, price=None, shares=None, special: bool = False):
     try:
         with s.begin_nested():
             subs = channel_lookup.prefetch(s, ch, get_api_provider())  # real numbers before pricing it
     except Exception:  # never let a YouTube hiccup block the approval itself
         subs = None
     ok = channel_lookup.eligibility(subs)
-    if not ok["eligible"]:  # even an administrator cannot list a channel this obscure
-        raise AppError(422, "CHANNEL_TOO_SMALL", ok["reason"], {"min_subscribers": ok["min_subscribers"]})
+    if not ok["eligible"]:  # too obscure: only a 특별승인 (explicit, audited) lists it
+        if not (special or ch.special_approved):
+            raise AppError(422, "CHANNEL_TOO_SMALL", ok["reason"] + " · 특별승인으로만 상장할 수 있어요",
+                           {"min_subscribers": ok["min_subscribers"], "special_possible": True})
+        ch.special_approved = True
+        write_audit(s, "listing.special_approval", actor_id=admin.id, target_type="channel", target_id=ch.id,
+                    request_id=_rid(request), metadata={"subscribers": subs, "reason": reason,
+                                                       "requested": ch.special_request})
     sug = channel_lookup.suggest_listing(s, ch, subs)
     if price is not None or shares is not None:  # explicit terms must still reach the minimum market cap
         mc = get_settings().min_market_cap
@@ -270,10 +282,25 @@ def approve(channel_id: int, body: ListingApproveIn, request: Request,
         if ch is None:
             raise AppError(404, "CHANNEL_NOT_FOUND", "Channel not found")
         return _approve_with_suggestion(s, ch, admin, request, body.reason, body.celebrity_new_channel,
-                                        body.symbol, body.initial_price, body.shares_outstanding)
+                                        body.symbol, body.initial_price, body.shares_outstanding,
+                                        special=body.special_approval)
     a = run_in_transaction(db, tx)
     return {"asset_id": a.id, "symbol": a.symbol, "trading_status": a.trading_status,
             "initial_price": a.reference_price, "shares_outstanding": a.shares_outstanding}
+
+
+@router.post("/channels/{channel_id}/grant")
+def grant(channel_id: int, body: ListingApproveIn, request: Request, admin: User = Depends(require_admin),
+          db: Session = Depends(get_db)):
+    """승인: the request is accepted, and the person who asked lists the channel themselves
+    (POST /api/listing-requests/{id}/list). For a 무명 채널 this is the 특별승인 (special_approval)."""
+    def tx(s: Session):
+        ch = s.get(Channel, channel_id)
+        if ch is None:
+            raise AppError(404, "CHANNEL_NOT_FOUND", "Channel not found")
+        return listing_requests.grant(s, ch, admin, body.reason, body.special_approval, _rid(request))
+    ch = run_in_transaction(db, tx)
+    return {"id": ch.id, "listing_status": ch.listing_status, "special_approved": ch.special_approved}
 
 
 @router.post("/channels/{channel_id}/reject")

@@ -149,7 +149,7 @@ class Channel(Base):
     __tablename__ = "channels"
     __table_args__ = (
         CheckConstraint(
-            "listing_status IN ('pending','listed','rejected','delisted')", name="ck_channels_listing"
+            "listing_status IN ('pending','approved','listed','rejected','delisted')", name="ck_channels_listing"
         ),
         CheckConstraint("data_source IN ('youtube_api','demo')", name="ck_channels_source"),
         CheckConstraint(
@@ -180,6 +180,13 @@ class Channel(Base):
     listing_ticket_used: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     # recent uploads split into 쇼츠 / 롱폼 (counts, views, which kind was the latest upload)
     content_mix: Mapped[dict | None] = mapped_column(JSONB)
+    # 무명 채널 특별승인: asked for by the requester (with a reason), granted by an administrator
+    special_request: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    special_reason: Mapped[str | None] = mapped_column(String(500))
+    special_approved: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    # 승인 (the requester may now list it themselves)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _now()
 
 

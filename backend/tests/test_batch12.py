@@ -92,3 +92,77 @@ def test_approval_prices_a_real_channel_from_its_fetched_numbers(make_user, make
     assert channel_lookup.parse_count("구독자 12.3만명") == 123_000
     assert channel_lookup.parse_count("1.2M subscribers") == 1_200_000
     assert channel_lookup.parse_count("구독자 1,234명") == 1_234
+
+
+def test_special_approval_and_self_listing(make_user, make_admin, db, monkeypatch):
+    """무명 채널은 사유를 적어 특별승인을 신청하고, 운영자가 승인하면 신청자가 직접 상장한다."""
+    from app.api import admin as admin_api
+    from app.models import Channel, MarketAsset
+    from app.services import listing_requests
+    from app.services.youtube import ChannelSnapshot, FetchResult
+
+    s = get_settings()
+    monkeypatch.setattr(s, "listing_min_subscribers", 100_000)
+    monkeypatch.setattr(s, "min_market_cap", 30_000_000_000)
+
+    class FakeAPI:
+        def __init__(self, subs):
+            self.subs = subs
+
+        def fetch_channels(self, ids):
+            return FetchResult({i: ChannelSnapshot(youtube_channel_id=i, title="Small Gem", thumbnail_url=None,
+                                                   handle="@gem", subscriber_count=self.subs, view_count=2_000_000,
+                                                   video_count=80, source_timestamp=None, hidden_subscriber_count=False,
+                                                   uploads_playlist_id="UUg") for i in ids}, [])
+
+    api = FakeAPI(8_000)
+    monkeypatch.setattr(listing_requests, "get_api_provider", lambda: api)
+    monkeypatch.setattr(admin_api, "get_api_provider", lambda: api)
+    import app.api.social as social_api
+    monkeypatch.setattr(social_api, "get_api_provider", lambda: api)
+    admin, u, other = make_admin(), make_user(), make_user()
+    ch_id = "UC" + "g" * 22
+    # without a reason: refused, with the option named
+    r = u.post("/api/listing-requests", json={"channel": ch_id, "use_ticket": False})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "CHANNEL_TOO_SMALL"
+    assert r.json()["error"]["details"]["special_possible"] is True
+    r = u.post("/api/listing-requests", json={"channel": ch_id, "use_ticket": False, "special_reason": "ab"})
+    assert r.status_code == 422
+    r = u.post("/api/listing-requests", json={"channel": ch_id, "use_ticket": False,
+                                              "special_reason": "구독자는 적지만 조회수가 빠르게 늘고 있는 신인 채널이에요"})
+    assert r.status_code == 201, r.text
+    cid = r.json()["id"]
+    row = next(c for c in admin.get("/api/admin/channels?listing_status=pending").json() if c["id"] == cid)
+    assert row["special_request"] is True and "신인" in row["special_reason"]
+    # an administrator cannot grant it as an ordinary approval
+    r = admin.post(f"/api/admin/channels/{cid}/grant", json={"reason": "승인합니다"})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "CHANNEL_TOO_SMALL"
+    # the requester cannot list before it is approved
+    assert u.post(f"/api/listing-requests/{cid}/list", json={}).json()["error"]["code"] == "NOT_APPROVED"
+    r = admin.post(f"/api/admin/channels/{cid}/grant", json={"reason": "특별승인 심사 통과", "special_approval": True})
+    assert r.status_code == 200 and r.json() == {"id": cid, "listing_status": "approved", "special_approved": True}
+    assert any(n["kind"] == "listing_granted" for n in u.get("/api/notifications").json())
+    assert u.get("/api/listing-requests").json()[0]["listing_status"] == "approved"
+    # only the requester may list it
+    assert other.post(f"/api/listing-requests/{cid}/list", json={}).status_code == 404
+    r = u.post(f"/api/listing-requests/{cid}/list", json={"symbol": "gem1"})
+    assert r.status_code == 201, r.text
+    out = r.json()
+    assert out["symbol"] == "GEM1" and out["initial_price"] * out["shares_outstanding"] >= 30_000_000_000
+    db.expire_all()
+    assert db.get(Channel, cid).listing_status == "listed"
+    a = db.get(MarketAsset, out["asset_id"])
+    assert u.get(f"/api/assets/{a.id}").json()["listed_by"] == u.username  # 상장자 = the requester, not the approver
+    assert u.post(f"/api/listing-requests/{cid}/list", json={}).json()["error"]["code"] == "NOT_APPROVED"
+
+
+def test_requester_lists_an_ordinary_approved_channel_too(make_user, make_admin, db):
+    admin, u = make_admin(), make_user()
+    cid = u.post("/api/listing-requests", json={"channel": "UC" + "v" * 22, "use_ticket": False}).json()["id"]
+    assert admin.post(f"/api/admin/channels/{cid}/grant", json={"reason": "상장 승인"}).status_code == 200
+    r = u.post(f"/api/listing-requests/{cid}/list", json={})
+    assert r.status_code == 201, r.text
+    # rejecting an approved-but-unlisted request still refunds
+    cid2 = u.post("/api/listing-requests", json={"channel": "UC" + "w" * 22, "use_ticket": False}).json()["id"]
+    admin.post(f"/api/admin/channels/{cid2}/grant", json={"reason": "상장 승인"})
+    assert admin.post(f"/api/admin/channels/{cid2}/reject", json={"reason": "다시 확인해 보니 부적합"}).status_code == 200

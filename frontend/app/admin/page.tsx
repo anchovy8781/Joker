@@ -11,7 +11,7 @@ import { api, ApiError, type Freshness } from "@/lib/api";
 import { compact, credits, dateTime } from "@/lib/format";
 import { useApi } from "@/lib/hooks";
 
-type AdminChannel = { id: number; youtube_channel_id: string; title: string; handle: string | null; thumbnail_url: string | null; data_source: string; listing_status: string; data_quality_status: string; freshness: Freshness; requested_by: string | null; request_note: string | null; asset: { id: number; symbol: string; trading_status: string; halt_reason: string | null; reference_price: number; current_price?: number; celebrity_until: string | null; new_video_until: string | null } | null };
+type AdminChannel = { id: number; youtube_channel_id: string; title: string; handle: string | null; thumbnail_url: string | null; data_source: string; listing_status: string; data_quality_status: string; freshness: Freshness; requested_by: string | null; request_note: string | null; special_request?: boolean; special_reason?: string | null; special_approved?: boolean; subscribers?: number | null; asset: { id: number; symbol: string; trading_status: string; halt_reason: string | null; reference_price: number; current_price?: number; celebrity_until: string | null; new_video_until: string | null } | null };
 type ChatRow = { id: number; room: string; user_id: number; username: string; body: string; created_at: string; hidden_at: string | null; hidden_reason: string | null };
 type RiskEv = { id: number; user_id: number | null; username: string | null; asset_id: number | null; event_type: string; severity: string; reason: string; evidence: unknown; created_at: string; reviewed_at: string | null; resolution: string | null };
 type Audit = { id: number; actor_id: number | null; action: string; target_type: string | null; target_id: string | null; request_id: string | null; metadata: unknown; created_at: string };
@@ -79,6 +79,7 @@ function Listing() {
 
   const rows = data ?? [];
   const pending = rows.filter((c) => c.listing_status === "pending");
+  const granted = rows.filter((c) => c.listing_status === "approved");
   const listed = rows.filter((c) => c.listing_status === "listed");
   const tap = async (id: number, path: string, done: string, body: unknown = {}) => {
     setBusy(id);
@@ -101,24 +102,69 @@ function Listing() {
                   <ChannelAvatar src={c.thumbnail_url} title={c.title} seed={c.youtube_channel_id} size={48} className="shrink-0 rounded-full" />
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-bold">{c.title}</div>
-                    <div className="truncate text-sm text-muted">{c.handle ?? c.youtube_channel_id}{c.requested_by && <> · {c.requested_by}</>}</div>
+                    <div className="truncate text-sm text-muted">{c.handle ?? c.youtube_channel_id}{c.requested_by && <> · {c.requested_by}</>}{c.subscribers != null && <> · 구독자 {compact(c.subscribers)}</>}</div>
                   </div>
                 </div>
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  <button className="btn-primary py-3 text-base" disabled={busy !== null}
-                    onClick={() => tap(c.id, `/api/admin/channels/${c.id}/approve`, `'${c.title}' 상장했어요`)}>
-                    {busy === c.id ? "처리 중…" : "승인"}
-                  </button>
-                  <button className="btn-danger py-3 text-base" disabled={busy !== null}
-                    onClick={() => tap(c.id, `/api/admin/channels/${c.id}/reject`, `'${c.title}' 거부했어요 (신청 비용 환불)`)}>
-                    거부
-                  </button>
-                </div>
+                {c.special_request && (
+                  <div className="mt-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">
+                    <b>무명 채널 특별승인 요청</b>
+                    <div className="mt-0.5 text-muted">{c.special_reason}</div>
+                  </div>
+                )}
+                {c.requested_by ? (
+                  <>
+                    <div className="mt-3 grid grid-cols-2 gap-2">
+                      <button className="btn-primary py-3 text-base" disabled={busy !== null}
+                        onClick={() => tap(c.id, `/api/admin/channels/${c.id}/grant`, `'${c.title}' 승인했어요 — ${c.requested_by}님이 직접 상장해요`,
+                          { reason: c.special_request ? "특별승인" : "상장 승인", special_approval: !!c.special_request })}>
+                        {busy === c.id ? "처리 중…" : c.special_request ? "특별승인" : "승인"}
+                      </button>
+                      <button className="btn-danger py-3 text-base" disabled={busy !== null}
+                        onClick={() => tap(c.id, `/api/admin/channels/${c.id}/reject`, `'${c.title}' 거부했어요 (신청 비용 환불)`)}>
+                        거부
+                      </button>
+                    </div>
+                    <button className="mt-2 w-full text-xs text-muted underline" disabled={busy !== null}
+                      onClick={() => tap(c.id, `/api/admin/channels/${c.id}/approve`, `'${c.title}' 바로 상장했어요`, { special_approval: !!c.special_request })}>
+                      신청자를 거치지 않고 지금 바로 상장
+                    </button>
+                  </>
+                ) : (
+                  <div className="mt-3 grid grid-cols-2 gap-2">
+                    <button className="btn-primary py-3 text-base" disabled={busy !== null}
+                      onClick={() => tap(c.id, `/api/admin/channels/${c.id}/approve`, `'${c.title}' 상장했어요`)}>
+                      {busy === c.id ? "처리 중…" : "승인"}
+                    </button>
+                    <button className="btn-danger py-3 text-base" disabled={busy !== null}
+                      onClick={() => tap(c.id, `/api/admin/channels/${c.id}/reject`, `'${c.title}' 거부했어요 (신청 비용 환불)`)}>
+                      거부
+                    </button>
+                  </div>
+                )}
               </li>
             ))}
           </ul>
         )}
       </section>
+
+      {granted.length > 0 && (
+        <section>
+          <h2 className="mb-2 text-lg font-bold">승인됨 · 신청자 상장 대기 <span className="text-muted">{granted.length}</span></h2>
+          <ul className="space-y-2">
+            {granted.map((c) => (
+              <li key={c.id} className="flex items-center gap-3 rounded-3xl bg-panel p-3">
+                <ChannelAvatar src={c.thumbnail_url} title={c.title} seed={c.youtube_channel_id} size={40} className="shrink-0 rounded-full" />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-semibold">{c.title}{c.special_approved && <span className="ml-1.5 rounded bg-amber-500/15 px-1.5 text-[11px] font-bold text-amber-300">특별승인</span>}</div>
+                  <div className="truncate text-xs text-muted">{c.requested_by}님이 상장하기를 기다리는 중</div>
+                </div>
+                <button className="btn-danger px-3 py-1.5 text-sm" disabled={busy !== null}
+                  onClick={() => tap(c.id, `/api/admin/channels/${c.id}/reject`, `'${c.title}' 승인을 취소했어요 (환불)`)}>취소</button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <details className="rounded-3xl bg-panel p-4">
         <summary className="cursor-pointer font-bold">상장된 종목 {listed.length}개 · 거래 켜기/끄기 · 상장폐지</summary>

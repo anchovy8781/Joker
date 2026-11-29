@@ -267,6 +267,7 @@ class ChatIn(Strict):
 class ListingRequestIn(Strict):
     channel: str = Field(min_length=3, max_length=200)
     note: str | None = Field(default=None, max_length=500)
+    special_reason: str | None = Field(default=None, max_length=500)  # 무명 채널 특별승인 신청 사유
     use_ticket: bool | None = None  # 상장요청권: None = use one if the account has any
 
 
@@ -338,6 +339,7 @@ class ListingApproveIn(Strict):
     shares_outstanding: int | None = Field(default=None, ge=1_000, le=1_000_000_000)
     reason: str = Field(default="관리자 원터치 승인", min_length=3, max_length=500)
     celebrity_new_channel: bool = False
+    special_approval: bool = False  # 무명 채널 특별승인: list a channel under the subscriber minimum
 
 
 class SettingIn(Strict):

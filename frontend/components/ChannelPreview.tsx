@@ -39,7 +39,7 @@ export function ChannelPreview({ p }: { p: ChannelPreviewData }) {
     </div>
     {p.eligible === false && (
       <div role="alert" className="rounded-xl border border-red-500/50 bg-red-500/10 px-3 py-2.5 text-sm text-red-200">
-        상장할 수 없는 채널이에요. {p.reason}
+        구독자 기준에 못 미치는 무명 채널이에요. {p.reason?.replace(/ \(이 채널.*$/, "")} 사유를 적어 <b>특별승인</b>을 신청하면 운영자가 심사해요.
       </div>
     )}
     {p.terms && !p.listing_status && p.eligible !== false && (
