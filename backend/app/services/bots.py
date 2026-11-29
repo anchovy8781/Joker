@@ -34,7 +34,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.errors import AppError
-from app.models import Account, Channel, LedgerEntry, MarketAsset, MarketBar, Position, Trade, User
+from app.models import Account, Channel, LedgerEntry, MarketAsset, MarketBar, Order, Position, Trade, User
 from app.security import utcnow
 from app.services import bot_league, intraday, krx, liquidity, market_hours
 from app.services.fees import bps_down, bps_up
@@ -746,35 +746,72 @@ def _spoof(db: Session, asset: MarketAsset, whales: list[User], now: datetime) -
             m["shock"], m["shock_end"] = 0.15, end
 
 
+_ipo_targets: dict[int, dict] = {}  # per asset in its 공모 경매: the target demand for the offering
+
+
+def _ipo_target(asset: MarketAsset, offer: int) -> dict:
+    """How oversubscribed this offering ends up: popular channels (listed with more shares) draw
+    2-5x, small ones about 1-2x; one in ten is a cold deal that falls short."""
+    t = _ipo_targets.get(asset.id)
+    if t is None:
+        hot = max(0.0, min(1.0, (asset.shares_outstanding - 100_000) / 2_000_000))
+        if _sysrand.random() < 0.1:
+            ratio = _sysrand.uniform(0.6, 0.95)
+        else:
+            ratio = _sysrand.lognormvariate(math.log(1.4 + 2.6 * hot), 0.35)
+        t = {"demand": int(offer * ratio), "ratio": ratio}
+        _ipo_targets[asset.id] = t
+    return t
+
+
 def _ipo_bid(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], rng: random.Random,
-             cash: dict[int, int]) -> int:
-    """공모 경매: bots put in bids around the 공모가 — mostly a little above it, sometimes well
-    above for a hot name (popular channels draw more), sometimes just under."""
-    if rng.random() > 0.5:
+             cash: dict[int, int], now: datetime) -> int:
+    """공모 경매: bots put in bids around the 공모가 — mostly a little above it, more above for a hot
+    deal. Bid sizes follow a target demand for this offering (see _ipo_target), spread over the
+    time that is left, so the book fills up whatever the tick rate (it used to fall far short)."""
+    floor = asset.reference_price
+    mm = get_market_maker(db)
+    offer = db.execute(select(func.coalesce(func.sum(Order.remaining_quantity), 0)).where(
+        Order.asset_id == asset.id, Order.user_id == mm.id, Order.side == "sell",
+        Order.status.in_(("open", "partially_filled")), Order.limit_price == floor)).scalar_one()
+    if not offer:
         return 0
+    t = _ipo_target(asset, int(offer))
+    bot_ids = [b.id for group_ in crowd.values() for b in group_]
+    already = db.execute(select(func.coalesce(func.sum(Order.quantity), 0)).where(  # from the book: survives restarts
+        Order.asset_id == asset.id, Order.status == "scheduled", Order.status_reason == krx.VI_REASON,
+        Order.side == "buy", Order.user_id.in_(bot_ids or [-1]))).scalar_one()
+    need = t["demand"] - int(already)
+    if need <= 0:
+        return 0
+    seconds_left = max(4.0, (asset.vi_until - now).total_seconds())
+    ticks_left = max(1.0, seconds_left / get_settings().bot_interval_seconds)
     group = [b for k in ("noise", "institution", "foreign", "tycoon", "quant", "swing", "fomo") for b in crowd.get(k, [])]
     if not group:
         return 0
-    bot = _pick(group, rng)
-    kind = BY_NAME[bot.username].kind
-    floor = asset.reference_price
-    lo, hi = krx.limits(floor, get_settings().limit_band_bps)
-    price = krx.floor_tick(int(floor * (1 + rng.gauss(0.04, 0.06))))
-    price = min(max(price, lo), hi)
-    qty = int(liquidity.order_level_value(asset) * (6 if kind in ("institution", "foreign", "tycoon") else 1.5)
-              * rng.lognormvariate(0, 0.6) // max(1, price))
-    qty = min(qty, max(0, cash.get(bot.id, 0) // (price * 2)), get_settings().max_order_quantity)
-    if qty <= 0:
-        return 0
-    try:
-        with db.begin_nested():
-            place_order(db, bot, OrderRequest(asset.id, "buy", "limit", qty, price, f"bot:ipo:{uuid.uuid4().hex}"))
-        db.commit()
-    except AppError:
-        db.rollback()
-        return 0
-    cash[bot.id] = cash.get(bot.id, 0) - qty * price
-    return 1
+    placed = 0
+    for _ in range(2):  # a couple of bidders per tick
+        bot = _pick(group, rng)
+        kind = BY_NAME[bot.username].kind
+        premium = 0.01 + 0.08 * min(1.0, t["ratio"] / 4)  # hotter deals are bid higher
+        lo, hi = krx.limits(floor, get_settings().limit_band_bps)
+        price = min(max(krx.floor_tick(int(floor * (1 + abs(rng.gauss(premium, 0.04))))), lo), hi)
+        share = need / ticks_left / 2 * rng.lognormvariate(0, 0.5) * (2.5 if kind in ("institution", "foreign", "tycoon") else 1)
+        qty = int(min(need, max(1, share)))
+        qty = min(qty, max(0, cash.get(bot.id, 0) // (price * 2)), get_settings().max_order_quantity)
+        if qty <= 0:
+            continue
+        try:
+            with db.begin_nested():
+                place_order(db, bot, OrderRequest(asset.id, "buy", "limit", qty, price, f"bot:ipo:{uuid.uuid4().hex}"))
+            db.commit()
+        except AppError:
+            db.rollback()
+            continue
+        cash[bot.id] = cash.get(bot.id, 0) - qty * price
+        need -= qty
+        placed += 1
+    return placed
 
 
 def _tape_asset(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], rng: random.Random, now: datetime,
@@ -793,7 +830,7 @@ def _tape_asset(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], r
             db.commit()
             _maybe_requote(db, locked, now, True, True, steps=0)
         elif asset.vi_kind == "ipo":
-            return _ipo_bid(db, asset, crowd, rng, cash)
+            return _ipo_bid(db, asset, crowd, rng, cash, now)
         return 0
     _spoof(db, asset, crowd.get("whale", []), now)
     if _alloc_left[0] > 0:  # one starting block per tick in all: each costs two full orders

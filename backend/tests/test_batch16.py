@@ -105,3 +105,26 @@ def test_products_launch_when_criteria_are_met_and_trade_at_nav(make_user, db):
     assert reconciliation.reconcile(db).status == "ok"
     assert db.query(Product).filter_by(code="YTX-TOP5").count() == 1
     assert any(n["kind"] == "product" for n in u.get("/api/news").json())
+
+
+def test_bots_fill_an_offering_instead_of_leaving_it_short(db, monkeypatch):
+    """The bots' bids follow a target demand spread over the time left, so a normal deal is
+    oversubscribed by the end even with few ticks."""
+    monkeypatch.setattr(get_settings(), "ipo_auction_minutes", 30)
+    monkeypatch.setattr(bots._sysrand, "random", lambda: 0.5)  # not one of the cold deals
+    bots.ensure_bots(db)
+    db.commit()
+    aid = list_demo_asset(db, symbol="DHOT", price=10_000, shares=600_000)
+    a = db.get(MarketAsset, aid)
+    end = a.vi_until
+    # only 60 ticks over the 30 minutes (a slow server): bids must still add up
+    for i in range(60):
+        bots.tape_tick(db, [aid], now=end - timedelta(seconds=1800 - 30 * i), rng=_r.Random(i))
+    db.expire_all()
+    ind = krx.indicative(db, db.get(MarketAsset, aid))
+    assert ind["offer"] == 60_000 and ind["competition"] >= 1.0, ind
+    a = lock_asset(db, aid)
+    out = krx.end_vi(db, a, end + timedelta(seconds=1))
+    db.commit()
+    assert out["volume"] >= 59_000 and out["price"] >= 10_000
+    assert reconciliation.reconcile(db).status == "ok"
