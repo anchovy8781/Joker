@@ -6,6 +6,10 @@ os.environ.setdefault(
     os.environ.get("YEX_TEST_DATABASE_URL", "postgresql+psycopg://yex:yex_dev_password@localhost:5432/yex_test"),
 )
 os.environ["YEX_ENV"] = "test"
+os.environ.setdefault("YEX_MM_DEPTH_BPS", "0")  # tests use the small fixed depth unless one turns market sizing on
+os.environ.setdefault("YEX_MARKET_GUARDS", "false")
+os.environ.setdefault("YEX_LISTING_MIN_SUBSCRIBERS", "0")
+os.environ.setdefault("YEX_MIN_MARKET_CAP", "0")
 os.environ.setdefault("YEX_IPO_AUCTION_MINUTES", "0")  # listings trade at once unless a test opens an auction
 os.environ["YEX_COOKIE_SECURE"] = "false"
 os.environ["YEX_YOUTUBE_API_KEY"] = ""

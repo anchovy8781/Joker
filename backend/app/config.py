@@ -77,6 +77,15 @@ class Settings(BaseSettings):
     mm_follow_bps: int = 9800  # quote centre = 98% last trade + 2% intraday fair value (a light anchor)
     mm_anchor_band_bps: int = 1500  # ... but only when the price is more than 15% away from fair value
     mm_cash_per_asset: int = 30_000_000  # system-funded bid liquidity so selling always works
+    # Market-size rules (services/liquidity.py): the book's depth follows the market cap, so a player
+    # cannot move a big stock; 0 = the old fixed depth.
+    mm_depth_bps: int = 4  # market-maker value per ladder level = 0.04% of the (effective) market cap
+    min_market_cap: int = 30_000_000_000  # 300억: the smallest a listing may be, and the floor for book depth
+    listing_min_subscribers: int = 100_000  # channels below this are too obscure to list
+    market_guards: bool = True  # per-order, per-holder and derivative size limits relative to market cap
+    max_holding_bps: int = 500  # one player may hold at most 5% of a stock's shares
+    max_order_cap_bps: int = 50  # one order may be at most 0.5% of the market cap
+    derivative_cap_bps: int = 100  # a player's futures / swap notional per stock: at most 1% of the market cap
     intraday_max_adj_bps: int = 400  # quote centre may move at most ±4% off the daily reference
     price_alerts_max_active: int = 20  # each level offers 0.5% of remaining inventory
 

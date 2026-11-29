@@ -16,6 +16,7 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.errors import AppError
 from app.models import Channel, FuturesPosition, MarketAsset, User
 from app.security import utcnow
@@ -43,6 +44,22 @@ def liquidation_price(side: str, entry: int, leverage: int) -> int:
     return max(1, int(entry - move)) if side == "long" else int(entry + move)
 
 
+def _check_notional(db: Session, user: User, asset: MarketAsset, notional: int) -> None:
+    """시세조종 방지: a player's open futures on one stock add up to at most 1% of its market cap."""
+    s = get_settings()
+    if not s.market_guards or user.role != "user":
+        return
+    from app.services import liquidity
+
+    limit = liquidity.effective_cap(asset) * s.derivative_cap_bps // 10_000
+    open_ = sum(p.entry_price * p.qty for p in db.execute(select(FuturesPosition).where(
+        FuturesPosition.user_id == user.id, FuturesPosition.asset_id == asset.id,
+        FuturesPosition.status == "open")).scalars())
+    if open_ + notional > limit:
+        raise AppError(422, "POSITION_LIMIT", f"한 종목의 선물은 시가총액의 {s.derivative_cap_bps / 100:g}%"
+                                              f"({limit:,} 크레딧)까지예요")
+
+
 def open_position(db: Session, user: User, asset_id: int, side: str, qty: int, leverage: int) -> FuturesPosition:
     if user.status != "active":
         raise AppError(403, "ACCOUNT_RESTRICTED", "이 계정은 거래가 제한되어 있어요")
@@ -59,6 +76,7 @@ def open_position(db: Session, user: User, asset_id: int, side: str, qty: int, l
     notional = price * qty
     if db.query(FuturesPosition).filter_by(user_id=user.id, status="open").count() >= MAX_OPEN:
         raise AppError(409, "TOO_MANY_POSITIONS", f"선물 포지션은 동시에 {MAX_OPEN}개까지예요")
+    _check_notional(db, user, asset, notional)
     margin = -(-notional // leverage)
     fee = _fee(notional)
     acct = lock_account(db, user.id)

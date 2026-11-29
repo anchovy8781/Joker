@@ -201,6 +201,7 @@ def scan(db: Session, now: datetime | None = None) -> dict:
                                  dedup_key=f"conc:{uid}:{asset_id}:{hour.isoformat()}"):
                         created += 1
                         recompute_user_risk(db, uid)
+    created += _scan_manipulation(db, now, hour, system)
     db.flush()
     resolved = auto_resolve(db, now)
     return {"created": created, **resolved}
@@ -232,6 +233,49 @@ def recompute_user_risk(db: Session, user_id: int) -> str:
                     metadata={"reason": "critical risk event", "events": [e.id for e in events
                                                                           if e.severity == "critical"]})
     return level
+
+
+def _scan_manipulation(db: Session, now: datetime, hour: datetime, system: set[int]) -> int:
+    """시세조종: in the last 15 minutes a stock moved ≥ 5% while one player was on the buying (or
+    selling) side of at least 60% of the human volume and pushed it in the direction of the move."""
+    from app.models import MarketBar
+
+    since = now - timedelta(minutes=15)
+    sys_ids = list(system) or [-1]
+    created = 0
+    for asset_id in db.execute(select(Trade.asset_id).where(Trade.executed_at >= since).distinct()).scalars().all():
+        closes = db.execute(select(MarketBar.open_price, MarketBar.close_price).where(
+            MarketBar.asset_id == asset_id, MarketBar.interval == "1m", MarketBar.timestamp >= since)
+            .order_by(MarketBar.timestamp)).all()
+        if len(closes) < 2 or not closes[0][0]:
+            continue
+        move = (closes[-1][1] - closes[0][0]) / closes[0][0]
+        if abs(move) < 0.05:
+            continue
+        buy_q: dict[int, int] = {}
+        sell_q: dict[int, int] = {}
+        total = 0
+        for b, s_, q in db.execute(select(Trade.buyer_id, Trade.seller_id, Trade.quantity).where(
+                Trade.asset_id == asset_id, Trade.executed_at >= since)).all():
+            if b in system and s_ in system:
+                continue
+            total += q
+            if b not in system:
+                buy_q[b] = buy_q.get(b, 0) + q
+            if s_ not in system:
+                sell_q[s_] = sell_q.get(s_, 0) + q
+        if not total:
+            continue
+        driver = buy_q if move > 0 else sell_q
+        for uid, q in driver.items():
+            if q / total >= 0.6 and add_event(
+                    db, user_id=uid, asset_id=asset_id, event_type="price_manipulation", severity="high",
+                    reason=f"15분간 가격이 {move:+.1%} 움직였고 이 계정이 {'매수' if move > 0 else '매도'} 물량의 {q / total:.0%}를 차지",
+                    evidence={"move": round(move, 4), "share": round(q / total, 4), "volume": int(total)},
+                    dedup_key=f"manip:{uid}:{asset_id}:{hour.isoformat()}"):
+                created += 1
+                recompute_user_risk(db, uid)
+    return created
 
 
 # ---------------------------------------------------------------- 자동 해결

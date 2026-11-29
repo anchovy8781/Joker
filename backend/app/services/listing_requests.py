@@ -139,6 +139,9 @@ def submit(db: Session, user: User, channel_ref: str, note: str | None,
             if snap is None:
                 raise AppError(404, "CHANNEL_NOT_FOUND", "YouTube에서 채널을 찾을 수 없습니다")
             title = snap.title
+            ok = channel_lookup.eligibility(snap.subscriber_count)  # 너무 무명 채널은 상장 불가
+            if not ok["eligible"]:
+                raise AppError(422, "CHANNEL_TOO_SMALL", ok["reason"], {"min_subscribers": ok["min_subscribers"]})
     # Serialise the global daily cap, then re-count inside the lock.
     db.execute(text("SELECT pg_advisory_xact_lock(hashtext('yex_listing_requests'))"))
     if not ticket and window_status(db)["limit_reached"]:

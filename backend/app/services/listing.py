@@ -395,6 +395,12 @@ def fund_market_maker(db: Session, mm: User | None = None) -> int:
     mm = mm or get_market_maker(db)
     n_assets = max(1, db.query(MarketAsset).count())
     target = s.mm_cash_per_asset * n_assets
+    if s.mm_depth_bps > 0:  # deeper books need bid cash in proportion to the market caps (about 0.6% of each)
+        from sqlalchemy import func as _f
+
+        caps = db.execute(select(_f.coalesce(_f.sum(_f.greatest(
+            MarketAsset.current_price * MarketAsset.shares_outstanding, s.min_market_cap)), 0))).scalar_one()
+        target = max(target, int(caps) * 6 // 1000)
     account = lock_account(db, mm.id)
     if account.cash_balance >= target // 2:
         return 0
@@ -478,7 +484,9 @@ def requote_market_maker(db: Session, asset_id: int) -> dict:
     pos = db.get(Position, (mm.id, asset_id), populate_existing=True)  # never a cached copy
     inventory = (pos.quantity - pos.reserved_quantity) if pos else 0
     n_assets = max(1, db.query(MarketAsset).count())
-    cash_budget = (account.cash_balance - account.reserved_cash) // n_assets
+    cash_budget = account.cash_balance - account.reserved_cash
+    if s.mm_depth_bps <= 0:
+        cash_budget //= n_assets  # the old fixed depth shares the budget evenly
     best_bid, best_ask = db.execute(text(
         "SELECT max(limit_price) FILTER (WHERE side = 'buy'), min(limit_price) FILTER (WHERE side = 'sell') "
         "FROM orders WHERE asset_id = :a AND user_id <> :u AND status IN ('open', 'partially_filled')"),

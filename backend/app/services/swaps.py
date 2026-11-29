@@ -52,6 +52,14 @@ def open_swap(db: Session, user: User, receive_id: int, pay_id: int | None, noti
         raise AppError(409, "NOT_TRADABLE", "지금은 스왑을 맺을 수 없는 종목이에요")
     if db.query(SwapPosition).filter_by(user_id=user.id, status="open").count() >= MAX_OPEN:
         raise AppError(409, "TOO_MANY_POSITIONS", f"스왑은 동시에 {MAX_OPEN}건까지예요")
+    from app.config import get_settings
+    from app.services import liquidity
+
+    gs = get_settings()
+    if gs.market_guards and user.role == "user":  # 시세조종 방지: the swap's notional vs the stock's market cap
+        for asset in (a, b):
+            if asset is not None and notional > liquidity.effective_cap(asset) * gs.derivative_cap_bps // 10_000:
+                raise AppError(422, "POSITION_LIMIT", f"스왑 명목금액은 종목 시가총액의 {gs.derivative_cap_bps / 100:g}%까지예요")
     margin = -(-notional * MARGIN_BPS // 10_000)
     fee = _fee(notional)
     acct = lock_account(db, user.id)

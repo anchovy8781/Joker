@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, aliased
 
 from app.api.serialize import freshness
+from app.config import get_settings
 from app.db import get_db, run_in_transaction
 from app.errors import AppError
 from app.models import (
@@ -167,7 +168,14 @@ def _approve_with_suggestion(s: Session, ch: Channel, admin: User, request: Requ
             subs = channel_lookup.prefetch(s, ch, get_api_provider())  # real numbers before pricing it
     except Exception:  # never let a YouTube hiccup block the approval itself
         subs = None
+    ok = channel_lookup.eligibility(subs)
+    if not ok["eligible"]:  # even an administrator cannot list a channel this obscure
+        raise AppError(422, "CHANNEL_TOO_SMALL", ok["reason"], {"min_subscribers": ok["min_subscribers"]})
     sug = channel_lookup.suggest_listing(s, ch, subs)
+    if price is not None or shares is not None:  # explicit terms must still reach the minimum market cap
+        mc = get_settings().min_market_cap
+        if ch.data_source != "demo" and (price or sug["initial_price"]) * (shares or sug["shares_outstanding"]) < mc:
+            raise AppError(422, "MARKET_CAP_TOO_SMALL", f"시가총액은 {mc:,} 크레딧(300억) 이상이어야 해요")
     a = listing.approve_listing(s, channel_id=ch.id, symbol=symbol or sug["symbol"],
                                 initial_price=price or sug["initial_price"],
                                 shares_outstanding=shares or sug["shares_outstanding"],

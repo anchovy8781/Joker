@@ -189,6 +189,31 @@ def _collect_makers(db: Session, asset_id: int, side: str, protect: int, quantit
     return makers, self_trade_blocked, depth_exhausted
 
 
+def _check_size_limits(db: Session, asset: MarketAsset, user: User, req: OrderRequest, price: int) -> None:
+    """시세조종 방지: no single order bigger than 0.5% of the market cap, and no player holding more
+    than 5% of a stock's shares (open buys count). Bots, the market maker and system accounts are exempt."""
+    s = get_settings()
+    if not s.market_guards or user.role != "user":
+        return
+    from app.services import liquidity
+
+    cap = liquidity.effective_cap(asset)
+    if req.quantity * price > cap * s.max_order_cap_bps // 10_000:
+        raise AppError(422, "ORDER_TOO_LARGE",
+                       f"한 번에 낼 수 있는 주문은 시가총액의 {s.max_order_cap_bps / 100:g}%까지예요 "
+                       f"(약 {cap * s.max_order_cap_bps // 10_000:,} 크레딧)")
+    if req.side == "buy":
+        held = db.execute(select(func.coalesce(Position.quantity, 0)).where(
+            Position.user_id == user.id, Position.asset_id == asset.id)).scalar() or 0
+        resting = db.execute(select(func.coalesce(func.sum(Order.remaining_quantity), 0)).where(
+            Order.user_id == user.id, Order.asset_id == asset.id, Order.side == "buy",
+            Order.status.in_(("open", "partially_filled", "scheduled")))).scalar_one()
+        limit = asset.shares_outstanding * s.max_holding_bps // 10_000
+        if held + resting + req.quantity > limit:
+            raise AppError(422, "HOLDING_LIMIT",
+                           f"한 종목은 발행 주식의 {s.max_holding_bps / 100:g}%({limit:,}주)까지만 보유할 수 있어요")
+
+
 def place_order(db: Session, user: User, req: OrderRequest) -> PlaceResult:
     """Validate, reserve and match an order. Caller commits (see run_in_transaction).
     Outside trading hours the order is accepted as a reservation ('scheduled')."""
@@ -206,6 +231,7 @@ def place_order(db: Session, user: User, req: OrderRequest) -> PlaceResult:
 
     # ---- price checks (server-defined; client never supplies execution prices or fees)
     protect = _protect_price(db, asset, req.side, req.order_type, req.limit_price)
+    _check_size_limits(db, asset, user, req, protect)
     now = utcnow()
     # Fee rate is fixed now (surcharge windows may open/close while the order rests).
     fee_bps = fee_policy(asset, now).bps

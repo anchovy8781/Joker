@@ -40,7 +40,7 @@ from app.services import bot_league, intraday, krx, liquidity, market_hours
 from app.services.fees import bps_down, bps_up
 from app.services.ledger import lock_account, post_entry
 from app.services.listing import fund_market_maker, get_market_maker, requote_market_maker
-from app.services.orders import OrderRequest, place_order
+from app.services.orders import OrderRequest, place_order, price_band
 
 log = logging.getLogger("yex.bots")
 
@@ -757,10 +757,8 @@ def _ipo_target(asset: MarketAsset, offer: int) -> dict:
     t = _ipo_targets.get(asset.id)
     if t is None:
         hot = max(0.0, min(1.0, (asset.shares_outstanding - 100_000) / 2_000_000))
-        if _sysrand.random() < 0.1:
-            ratio = _sysrand.uniform(0.6, 0.95)
-        else:
-            ratio = _sysrand.lognormvariate(math.log(1.4 + 2.6 * hot), 0.35)
+        # every offering is covered (경쟁률 1 이상): 1.05:1 at the least, 2-5:1 for a popular name
+        ratio = max(1.05, _sysrand.lognormvariate(math.log(1.4 + 2.6 * hot), 0.35))
         t = {"demand": int(offer * ratio), "ratio": ratio}
         _ipo_targets[asset.id] = t
     return t
@@ -794,6 +792,36 @@ def on_ipo_result(asset_id: int, competition: float | None, now: datetime) -> No
     _debut[asset_id] = (lean, now, now + timedelta(minutes=_sysrand.uniform(25, 45)))
 
 
+def group_of(crowd: dict[str, list[User]]) -> list[User]:
+    return [b for k in ("noise", "institution", "foreign", "tycoon", "quant", "swing", "fomo") for b in crowd.get(k, [])]
+
+
+def _ipo_topup(db: Session, asset: MarketAsset, group: list[User], cash: dict[int, int], need: int, offer: int,
+               t: dict) -> int:
+    """A few big bids from the deepest pockets so the offering closes at its target competition."""
+    floor = asset.reference_price
+    lo, hi = krx.asset_limits(asset, price_band(db, asset))
+    price = min(max(krx.floor_tick(int(floor * (1 + min(0.3, 0.02 + 0.06 * t["ratio"])))), lo), hi)
+    placed = 0
+    for bot in sorted(group, key=lambda b: -cash.get(b.id, 0))[:12]:
+        if need <= 0:
+            break
+        qty = min(need, cash.get(bot.id, 0) // (price * 2), get_settings().max_order_quantity)
+        if qty <= 0:
+            continue
+        try:
+            with db.begin_nested():
+                place_order(db, bot, OrderRequest(asset.id, "buy", "limit", qty, price, f"bot:ipo:{uuid.uuid4().hex}"))
+            db.commit()
+        except AppError:
+            db.rollback()
+            continue
+        cash[bot.id] = cash.get(bot.id, 0) - qty * price
+        need -= qty
+        placed += 1
+    return placed
+
+
 def _ipo_bid(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], rng: random.Random,
              cash: dict[int, int], now: datetime) -> int:
     """공모 경매: bots put in bids around the 공모가 — mostly a little above it, more above for a hot
@@ -815,6 +843,8 @@ def _ipo_bid(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], rng:
     if need <= 0:
         return 0
     seconds_left = max(4.0, (asset.vi_until - now).total_seconds())
+    if seconds_left <= 120 and need > 0:  # last two minutes: whoever has the cash tops the book up to the target
+        return _ipo_topup(db, asset, group_of(crowd), cash, need, offer, t)
     ticks_left = max(1.0, seconds_left / get_settings().bot_interval_seconds)
     group = [b for k in ("noise", "institution", "foreign", "tycoon", "quant", "swing", "fomo") for b in crowd.get(k, [])]
     if not group:
@@ -822,7 +852,7 @@ def _ipo_bid(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], rng:
     placed = 0
     # hotter deals are bid much higher: ~+8% at 1:1, ~+20% at 3:1, up to the 30% limit
     premium = min(0.3, 0.02 + 0.06 * t["ratio"])
-    lo, hi = krx.asset_limits(asset, get_settings().limit_band_bps)
+    lo, hi = krx.asset_limits(asset, price_band(db, asset))
     per_tick = need / ticks_left
     for _ in range(4 if per_tick > need / 20 else 2):  # more bidders per tick as time runs out
         if need <= 0:

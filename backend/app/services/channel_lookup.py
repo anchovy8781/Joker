@@ -285,8 +285,35 @@ def listing_terms(subs: int | None, views: int | None = None) -> dict:
     shares = _two_digits(max(100_000, min(5_000_000, 100_000 * 2 ** ((pop - 10) / 8))))
     engagement = max(0.75, min(1.3, (ratio / 200) ** 0.12))
     price = _nice_price_wide(1_000 * (subs / 1_000) ** 0.35 * engagement)
+    # 최소 시가총액: a listing is never worth less than min_market_cap (300억) — a small channel gets
+    # a large float instead (more shares at its price), so its book is as deep as any other
+    from app.config import get_settings
+
+    need = -(-get_settings().min_market_cap // max(1, price))
+    if shares < need:
+        shares = min(500_000_000, _round_up_two_digits(need))
     return {"listing_popularity": pop, "shares_outstanding": shares, "initial_price": price,
             "market_cap": price * shares}
+
+
+def _round_up_two_digits(n: int) -> int:
+    digits = len(str(n)) - 2
+    if digits <= 0:
+        return n
+    unit = 10 ** digits
+    return -(-n // unit) * unit
+
+
+def eligibility(subs: int | None) -> dict:
+    """너무 무명 채널은 상장 불가: below listing_min_subscribers a channel is too small to list.
+    Unknown (hidden or unread) subscriber counts are not blocked here."""
+    from app.config import get_settings
+
+    need = get_settings().listing_min_subscribers
+    if subs is not None and subs < need:
+        return {"eligible": False, "min_subscribers": need,
+                "reason": f"구독자 {need:,}명 이상인 채널만 상장할 수 있어요 (이 채널: {subs:,}명)"}
+    return {"eligible": True, "min_subscribers": need, "reason": None}
 
 
 def _nice_price_wide(raw: float) -> int:

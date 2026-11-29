@@ -20,14 +20,32 @@ def factor(asset: MarketAsset) -> float:
     return max(0.5, min(3.0, (cap / REFERENCE_CAP) ** 0.25))
 
 
+def effective_cap(asset: MarketAsset) -> int:
+    """Market cap for sizing the book and the size limits: never below the 300억 listing minimum,
+    so older, smaller stocks are not thinner than a new listing may be."""
+    cap = max(1, asset.current_price or asset.reference_price) * max(1, asset.shares_outstanding)
+    return max(cap, get_settings().min_market_cap)
+
+
 def book_level_value(asset: MarketAsset) -> float:
-    """Credits per market-maker ladder level near the touch."""
-    return get_settings().mm_level_value * factor(asset)
+    """Credits per market-maker ladder level near the touch: mm_depth_bps of the market cap, so the
+    book holds ~0.5% of the cap within a percent of the price (a big stock cannot be pushed around)."""
+    s = get_settings()
+    if s.mm_depth_bps > 0:
+        return effective_cap(asset) * s.mm_depth_bps / 10_000
+    return s.mm_level_value * factor(asset)
 
 
 def order_level_value(asset: MarketAsset) -> float:
     """The unit bot order sizes are drawn in."""
-    return get_settings().mm_level_value * math.sqrt(factor(asset))
+    s = get_settings()
+    if s.mm_depth_bps > 0:
+        return 0.4 * book_level_value(asset)
+    return s.mm_level_value * math.sqrt(factor(asset))
+
+
+def market_cap(asset: MarketAsset) -> int:
+    return max(1, asset.current_price or asset.reference_price) * max(1, asset.shares_outstanding)
 
 
 def volatility_scale(asset: MarketAsset) -> float:

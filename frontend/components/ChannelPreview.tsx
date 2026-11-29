@@ -7,6 +7,7 @@ export type ChannelPreviewData = {
   subscriber_count: number | null; view_count: number | null; video_count: number | null;
   subscriber_text: string | null; hidden_subscriber_count: boolean; source: string | null;
   listing_status: string | null; asset_id?: number | null; listing_fee?: number;
+  eligible?: boolean; reason?: string | null; min_subscribers?: number;
   terms?: { listing_popularity: number | null; shares_outstanding: number; initial_price: number; market_cap: number };
 };
 
@@ -36,7 +37,12 @@ export function ChannelPreview({ p }: { p: ChannelPreviewData }) {
         )}
       </div>
     </div>
-    {p.terms && !p.listing_status && (
+    {p.eligible === false && (
+      <div role="alert" className="rounded-xl border border-red-500/50 bg-red-500/10 px-3 py-2.5 text-sm text-red-200">
+        상장할 수 없는 채널이에요. {p.reason}
+      </div>
+    )}
+    {p.terms && !p.listing_status && p.eligible !== false && (
       <div className="grid grid-cols-3 gap-2 text-center text-sm" aria-label="예상 상장 조건">
         <div className="rounded-xl bg-panel2 p-2.5"><div className="text-xs text-muted">예상 공모가</div><div className="font-bold tabular-nums">₩{compact(p.terms.initial_price)}</div></div>
         <div className="rounded-xl bg-panel2 p-2.5"><div className="text-xs text-muted">상장 주식 수</div><div className="font-bold tabular-nums">{compact(p.terms.shares_outstanding)}주</div></div>

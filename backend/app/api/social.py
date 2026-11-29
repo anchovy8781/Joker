@@ -182,7 +182,10 @@ def listing_preview(channel: str = Query(min_length=2, max_length=200), user: Us
     # the terms it would list with (공모가 / 주식 수 / 상장 인기도), from the numbers just looked up
     terms = channel_lookup.listing_terms(out.get("subscriber_count") or channel_lookup.parse_count(out.get("subscriber_text")),
                                          out.get("view_count"))
-    return {**out, "listing_fee": get_settings().listing_fee, "terms": terms}
+    from app.services.channel_lookup import eligibility
+
+    subs = out.get("subscriber_count") or channel_lookup.parse_count(out.get("subscriber_text"))
+    return {**out, "listing_fee": get_settings().listing_fee, "terms": terms, **eligibility(subs)}
 
 
 @router.get("/listing-requests/tickets")
