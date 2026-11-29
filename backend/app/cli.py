@@ -87,6 +87,10 @@ def bootstrap(env=None) -> None:
     for admin_id in db.execute(select(User.id).where(User.role == "admin")).scalars().all():
         if grant_admin_bonus(db, admin_id):
             print(f"bootstrap: admin grant paid to user {admin_id}")
+    # Operators are exempt from automatic risk holds: clear any left from older versions.
+    from sqlalchemy import update
+
+    db.execute(update(User).where(User.role == "admin").values(risk_level="low"))
     db.commit()
     db.close()
     if env.get("YEX_SEED_DEMO", "").lower() in ("1", "true", "yes") and name:

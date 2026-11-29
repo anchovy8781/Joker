@@ -206,6 +206,10 @@ def recompute_user_risk(db: Session, user_id: int) -> str:
     user = db.get(User, user_id)
     if user is None or user.role == "system":
         return "low"
+    if user.role == "admin":  # operators test the market all day; never hold or restrict them
+        if user.risk_level != "low":
+            user.risk_level = "low"
+        return "low"
     since = utcnow() - timedelta(days=7)
     events = db.execute(
         select(RiskEvent).where(RiskEvent.user_id == user_id, RiskEvent.created_at >= since,

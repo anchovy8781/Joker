@@ -110,7 +110,8 @@ class LedgerEntry(Base):
         CheckConstraint(
             "entry_type IN ('signup_grant','trade_buy','trade_sell','trade_fee',"
             "'admin_adjustment','correction','mission_reward','donation_sent','donation_received',"
-            "'admin_grant','listing_fee','listing_fee_refund','system_funding','product_buy','product_sell')",
+            "'admin_grant','listing_fee','listing_fee_refund','system_funding','product_buy','product_sell',"
+            "'futures_margin','futures_settle')",
             name="ck_ledger_entry_type",
         ),
         Index(
@@ -758,6 +759,26 @@ class ProductPosition(Base):
     units: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     cost: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     realized_pnl: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+
+
+class FuturesPosition(Base):
+    """선물: a cash-settled long or short on a stock's price, with leverage (services/futures.py)."""
+
+    __tablename__ = "futures_positions"
+
+    id: Mapped[int] = _pk()
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("market_assets.id"), nullable=False)
+    side: Mapped[str] = mapped_column(String(5), nullable=False)
+    qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    leverage: Mapped[int] = mapped_column(Integer, nullable=False)
+    entry_price: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    margin: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    status: Mapped[str] = mapped_column(String(10), nullable=False, server_default="open")
+    exit_price: Mapped[int | None] = mapped_column(BigInteger)
+    pnl: Mapped[int | None] = mapped_column(BigInteger)
+    opened_at: Mapped[datetime] = _now()
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Prediction(Base):

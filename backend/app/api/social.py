@@ -354,3 +354,33 @@ def update_my_profile(body: dict, user: User = Depends(require_user), db: Sessio
     uid = user.id
     return run_in_transaction(db, lambda s: fun.update_profile(s, s.get(User, uid), (body or {}).get("color"),
                                                                (body or {}).get("bio")))
+
+
+# ---------------------------------------------------------------- 선물거래 (services/futures.py)
+@router.get("/futures")
+def my_futures(asset_id: int | None = None, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from app.services import futures
+
+    return futures.mine(db, user, asset_id)
+
+
+@router.post("/futures", status_code=201)
+def open_futures(body: dict, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from app.services import futures
+
+    uid = user.id
+    try:
+        asset_id, qty, lev = int(body["asset_id"]), int(body["qty"]), int(body["leverage"])
+    except (KeyError, TypeError, ValueError):
+        raise AppError(422, "INVALID_ORDER", "종목, 수량, 레버리지를 확인해 주세요")
+    p = run_in_transaction(db, lambda s: futures.open_position(s, s.get(User, uid), asset_id, str(body.get("side")), qty, lev))
+    return {"id": p.id, "entry_price": p.entry_price, "margin": p.margin,
+            "liquidation_price": futures.liquidation_price(p.side, p.entry_price, p.leverage)}
+
+
+@router.post("/futures/{position_id}/close")
+def close_futures(position_id: int, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from app.services import futures
+
+    uid = user.id
+    return run_in_transaction(db, lambda s: futures.close_position(s, s.get(User, uid), position_id))

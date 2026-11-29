@@ -101,16 +101,16 @@ def price_band(db: Session, asset: MarketAsset) -> int:
 def _validate_shape(req: OrderRequest) -> None:
     s = get_settings()
     if req.side not in ("buy", "sell"):
-        raise AppError(422, "INVALID_SIDE", "side must be buy or sell")
+        raise AppError(422, "INVALID_SIDE", "매수 또는 매도를 골라 주세요")
     if req.order_type not in ("market", "limit"):
         raise AppError(422, "INVALID_ORDER_TYPE", "order_type must be market or limit")
     if not (0 < req.quantity <= s.max_order_quantity):
-        raise AppError(422, "INVALID_QUANTITY", f"quantity must be 1..{s.max_order_quantity}")
+        raise AppError(422, "INVALID_QUANTITY", f"수량은 1~{s.max_order_quantity:,}주예요")
     if req.order_type == "limit":
         if req.limit_price is None or req.limit_price <= 0:
-            raise AppError(422, "INVALID_PRICE", "limit orders require a positive limit_price")
+            raise AppError(422, "INVALID_PRICE", "지정가 주문은 가격이 필요해요")
     elif req.limit_price is not None:
-        raise AppError(422, "INVALID_PRICE", "market orders must not specify a price")
+        raise AppError(422, "INVALID_PRICE", "시장가 주문에는 가격을 넣지 않아요")
 
 
 def _find_existing(db: Session, user_id: int, req: OrderRequest) -> Order | None:
@@ -128,16 +128,15 @@ def _find_existing(db: Session, user_id: int, req: OrderRequest) -> Order | None
 
 def _check_tradable(asset: MarketAsset, channel: Channel | None, user: User) -> None:
     if asset.trading_status != "active" or channel is None or channel.listing_status != "listed":
-        raise AppError(409, "TRADING_HALTED", asset.halt_reason or "Trading is halted for this asset")
-    if user.role != "system":
+        raise AppError(409, "TRADING_HALTED", asset.halt_reason or "거래가 정지된 종목이에요")
+    if user.role not in ("system", "admin"):  # operators are never held by the automatic risk checks
         if user.status != "active":
-            raise AppError(403, "ACCOUNT_RESTRICTED", "Trading is restricted for this account")
+            raise AppError(403, "ACCOUNT_RESTRICTED", "이 계정은 거래가 제한되어 있어요")
         if user.risk_level == "high":
             raise AppError(
                 423,
                 "ORDER_HELD_FOR_REVIEW",
-                "New orders are on hold pending an operator review of recent activity. "
-                "You can submit an appeal from your account page.",
+                "최근 거래 활동을 운영자가 검토하는 동안 새 주문이 보류돼요. 내 자산 → 계정에서 이의 제기를 할 수 있어요.",
             )
 
 
@@ -232,7 +231,7 @@ def place_order(db: Session, user: User, req: OrderRequest) -> PlaceResult:
             raise AppError(
                 409,
                 "INSUFFICIENT_FUNDS",
-                "Available cash is not enough for this order (including the maximum fee)",
+                "주문 가능 금액이 부족해요 (최대 수수료 포함)",
                 {"required": reserve_cash, "available": account.cash_balance - account.reserved_cash},
             )
     else:
@@ -242,7 +241,7 @@ def place_order(db: Session, user: User, req: OrderRequest) -> PlaceResult:
             raise AppError(
                 409,
                 "INSUFFICIENT_SHARES",
-                "Available shares are not enough for this order",
+                "매도 가능 수량이 부족해요",
                 {"required": req.quantity, "available": available},
             )
 

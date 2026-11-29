@@ -44,7 +44,10 @@ def account(user: User = Depends(require_user), db: Session = Depends(get_db)):
     positions = _positions(db, user.id)
     from app.services import products
 
-    pv = sum(p.market_value for p in positions) + products.holdings_value(db, [user.id]).get(user.id, 0)
+    from app.services import futures
+
+    pv = (sum(p.market_value for p in positions) + products.holdings_value(db, [user.id]).get(user.id, 0)
+          + futures.open_value(db, [user.id]).get(user.id, 0))
     from app.services.progress import progress
 
     return AccountOut(

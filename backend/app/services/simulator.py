@@ -24,6 +24,7 @@ _last_persona_round = float("-inf")  # the first round runs right away (monotoni
 _last_retention = time.monotonic()  # first pass a while after start (startup runs its own rescue)
 _last_predictions = float("-inf")
 _last_products = float("-inf")
+_last_futures = float("-inf")
 
 # Live numbers for the status page: is the simulator running here, how long ticks take and
 # how many bot orders went through in the last minute.
@@ -43,7 +44,7 @@ def snapshot() -> dict:
 def _round() -> None:
     """Every few seconds: the price heartbeat. Every bot_persona_interval_seconds: a full
     round where the big personas (whales, value investors, momentum...) make decisions."""
-    global _last_persona_round, _last_retention, _last_predictions, _last_products
+    global _last_persona_round, _last_retention, _last_predictions, _last_products, _last_futures
     from app import fastpath
     from app.services import bots, runtime_settings
 
@@ -60,6 +61,12 @@ def _round() -> None:
             from app.services import fun
 
             fun.resolve_due(db)
+            db.commit()
+        if time.monotonic() - _last_futures >= 10:  # 선물 강제청산 (services/futures.py)
+            _last_futures = time.monotonic()
+            from app.services import futures
+
+            futures.liquidate_due(db)
             db.commit()
         if time.monotonic() - _last_products >= 300:  # launch 금융상품 whose criteria are now met
             _last_products = time.monotonic()

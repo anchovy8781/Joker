@@ -14,6 +14,7 @@ import { LivePanel } from "@/components/LivePanel";
 import { MyOrders } from "@/components/MyOrders";
 import { InvestorFlow } from "@/components/InvestorFlow";
 import { PredictionCard } from "@/components/Fun";
+import { FuturesPanel } from "@/components/FuturesPanel";
 import { ChannelGrowth } from "@/components/ChannelGrowth";
 import { PriceAlerts } from "@/components/PriceAlerts";
 import { Card, Change, DemoBadge, Empty, ErrorBox, FreshnessBadge, TradingBadge } from "@/components/ui";
@@ -72,7 +73,7 @@ export default function AssetPage() {
   const updates = useApi<PriceUpdate[]>(`/api/assets/${id}/price-updates`);
   const account = useApi<Account>(user ? "/api/account" : null, 10_000);
   const hours = useMarketHours();
-  const [panel, setPanel] = useState<"order" | "auto" | "alert">("order");
+  const [panel, setPanel] = useState<"order" | "futures" | "auto" | "alert">("order");
   const [tab, setTab] = useState<"chart" | "book" | "info" | "talk">("chart");
   const [sheet, setSheet] = useState(false);  // mobile: the order panel as a bottom sheet
   const [sideReq, setSideReq] = useState<{ side: "buy" | "sell"; n: number } | undefined>();
@@ -239,10 +240,12 @@ export default function AssetPage() {
             title={
             <div id="order" className="flex gap-1">
               <button onClick={() => setPanel("order")} className={`rounded-full px-2 py-0.5 ${panel === "order" ? "bg-panel2" : "text-muted"}`}>주문</button>
-              <button onClick={() => setPanel("auto")} className={`rounded-full px-2 py-0.5 ${panel === "auto" ? "bg-panel2" : "text-muted"}`}>자동 매매</button>
+              <button onClick={() => setPanel("futures")} className={`rounded-full px-2 py-0.5 ${panel === "futures" ? "bg-panel2" : "text-muted"}`}>선물</button>
+              <button onClick={() => setPanel("auto")} className={`rounded-full px-2 py-0.5 ${panel === "auto" ? "bg-panel2" : "text-muted"}`}>자동</button>
               <button onClick={() => setPanel("alert")} className={`rounded-full px-2 py-0.5 ${panel === "alert" ? "bg-panel2" : "text-muted"}`}>알림</button>
             </div>}>
-            {panel === "alert" ? (user ? <PriceAlerts assetId={a.id} current={a.current_price} /> : <p className="text-sm text-muted">로그인 후 이용하세요.</p>)
+            {panel === "futures" ? <FuturesPanel asset={a} availableCash={account.data?.available_cash ?? null} loggedIn={!!user} />
+              : panel === "alert" ? (user ? <PriceAlerts assetId={a.id} current={a.current_price} /> : <p className="text-sm text-muted">로그인 후 이용하세요.</p>)
               : panel === "auto" ? (user ? <AutoOrderPanel asset={a} /> : <p className="text-sm text-muted">로그인 후 이용하세요.</p>) : <>
             <OrderPanel asset={a} loggedIn={!!user} pickedPrice={picked} marketOpen={hours.data?.open ?? true} requestedSide={sideReq}
               availableCash={account.data?.available_cash ?? null}
@@ -293,6 +296,8 @@ export default function AssetPage() {
         <div className="fixed inset-x-0 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-30 flex gap-2 bg-gradient-to-t from-bg via-bg/90 to-transparent px-4 pb-2 pt-4 lg:hidden">
           <button onClick={() => openOrder("sell")} disabled={!held && !!user}
             className="flex-1 rounded-2xl bg-down py-3.5 text-base font-bold text-white shadow-lg disabled:bg-panel2 disabled:text-muted">매도</button>
+          <button onClick={() => { setPanel("futures"); setSheet(true); }}
+            className="w-20 rounded-2xl bg-panel2 py-3.5 text-base font-bold shadow-lg">선물</button>
           <button onClick={() => openOrder("buy")}
             className="flex-1 rounded-2xl bg-up py-3.5 text-base font-bold text-white shadow-lg">매수</button>
         </div>

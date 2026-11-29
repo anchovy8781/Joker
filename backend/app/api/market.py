@@ -459,7 +459,12 @@ def leaderboard(limit: int = Query(default=50, ge=1, le=200), db: Session = Depe
     from app.services import products
 
     ids = dict(db.execute(text("SELECT COALESCE(nickname, username), id FROM users WHERE role = 'user'")).all())
-    extra = products.holdings_value(db, [ids[u] for u, _, _ in rows if u in ids])
+    from app.services import futures
+
+    uids = [ids[u] for u, _, _ in rows if u in ids]
+    extra = products.holdings_value(db, uids)
+    for uid, v in futures.open_value(db, uids).items():
+        extra[uid] = extra.get(uid, 0) + v
     rows = sorted([(u, c, int(pv) + extra.get(ids.get(u), 0)) for u, c, pv in rows], key=lambda r: -(r[1] + r[2]))
     return [
         LeaderboardRow(rank=i + 1, username=u, cash_balance=c, positions_value=int(pv),
