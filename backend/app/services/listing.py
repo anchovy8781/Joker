@@ -529,3 +529,19 @@ def requote_market_maker(db: Session, asset_id: int) -> dict:
         if r.order.status in ("open", "partially_filled", "filled"):
             placed += 1
     return {"canceled": canceled, "placed": placed, "centre": centre}
+
+
+def clear_ipo_walls(db: Session) -> int:
+    """Cancel what is left of a finished 공모 offering (market-maker sells keyed 'mm:ipo:') and
+    requote: left resting at the 공모가, it absorbed every buy and froze the price."""
+    rows = db.execute(text(
+        "SELECT DISTINCT o.asset_id FROM orders o JOIN market_assets a ON a.id = o.asset_id "
+        "WHERE o.idempotency_key LIKE 'mm:ipo:%' AND o.status IN ('open', 'partially_filled') "
+        "AND (a.vi_kind IS DISTINCT FROM 'ipo' OR a.vi_until IS NULL)")).scalars().all()
+    mm = get_market_maker(db) if rows else None
+    for asset_id in rows:
+        lock_asset(db, asset_id)
+        _bulk_cancel_mm(db, asset_id, mm.id, "IPO_UNSOLD")
+        requote_market_maker(db, asset_id)
+        db.commit()
+    return len(rows)

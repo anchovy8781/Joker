@@ -62,6 +62,9 @@ def _round() -> None:
 
             fun.resolve_due(db)
             db.commit()
+            from app.services.listing import clear_ipo_walls
+
+            clear_ipo_walls(db)
         if time.monotonic() - _last_futures >= 10:  # 선물 강제청산 (services/futures.py)
             _last_futures = time.monotonic()
             from app.services import futures

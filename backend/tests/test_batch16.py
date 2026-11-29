@@ -128,3 +128,41 @@ def test_bots_fill_an_offering_instead_of_leaving_it_short(db, monkeypatch):
     db.commit()
     assert out["volume"] >= 59_000 and out["price"] >= 10_000
     assert reconciliation.reconcile(db).status == "ok"
+
+
+def test_unsold_offering_does_not_wall_the_price(make_user, db, monkeypatch):
+    monkeypatch.setattr(get_settings(), "ipo_auction_minutes", 30)
+    aid = list_demo_asset(db, symbol="DWALL", price=1_000, shares=20_000)
+    u = make_user()
+    u.order(aid, "buy", 100, price=1_000)  # 100 of 2,000 offered: undersubscribed
+    a = lock_asset(db, aid)
+    krx.end_vi(db, a, a.vi_until + timedelta(seconds=1))
+    db.commit()
+    mm = get_market_maker(db)
+    asks = db.execute(select(Order.limit_price, Order.remaining_quantity).where(
+        Order.asset_id == aid, Order.user_id == mm.id, Order.side == "sell", Order.status.in_(("open", "partially_filled")))
+        .order_by(Order.limit_price)).all()
+    assert asks and asks[0][0] > 1_000 and max(q for _, q in asks) < 1_900  # a ladder, not the leftover 1,900-share wall
+    # a buy now walks the ladder and moves the price
+    assert u.order(aid, "buy", 300).status_code == 201
+    db.expire_all()
+    assert db.get(MarketAsset, aid).current_price > 1_000
+    assert reconciliation.reconcile(db).status == "ok"
+
+
+def test_a_leftover_ipo_wall_is_cleared(make_user, db, monkeypatch):
+    """A stock listed before the fix kept its unsold offering at the 공모가: the cleanup removes it."""
+    from app.services.listing import clear_ipo_walls
+
+    monkeypatch.setattr(get_settings(), "ipo_auction_minutes", 30)
+    aid = list_demo_asset(db, symbol="DOLD", price=1_000, shares=20_000)
+    a = db.get(MarketAsset, aid)
+    a.vi_until, a.vi_kind = None, None  # the auction "ended" the old way, wall still on the book
+    db.commit()
+    assert clear_ipo_walls(db) == 1
+    mm = get_market_maker(db)
+    left = db.execute(select(Order).where(Order.asset_id == aid, Order.user_id == mm.id,
+                                          Order.status.in_(("open", "partially_filled")),
+                                          Order.idempotency_key.like("mm:ipo:%"))).first()
+    assert left is None and clear_ipo_walls(db) == 0
+    assert reconciliation.reconcile(db).status == "ok"

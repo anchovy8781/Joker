@@ -188,9 +188,18 @@ def end_vi(db: Session, asset: MarketAsset, now: datetime) -> dict:
     db.flush()
     if kind == "ipo":
         _ipo_result(db, asset, price, traded, bids, book, now)
+        # The unsold part of the offering goes back to the market maker's inventory: left on the
+        # book it was a wall at the 공모가 that every buy hit, so the price could not move.
+        from app.services.listing import _bulk_cancel_mm, get_market_maker
+
+        _bulk_cancel_mm(db, asset.id, get_market_maker(db).id, "IPO_UNSOLD")
     # Leftover auction orders join the continuous book (and match if they still cross it).
     for oid in [o.id for o in book if o.status == "scheduled"]:
         activate_scheduled(db, oid)
+    if kind == "ipo":  # a fresh two-sided ladder around the auction price, right away
+        from app.services.listing import requote_market_maker
+
+        requote_market_maker(db, asset.id)
     return {"kind": kind, "price": price, "volume": traded}
 
 
