@@ -186,7 +186,29 @@ def approve_listing(
                f"신청하신 채널 '{channel.title}'이(가) {symbol}(으)로 상장되었습니다.", f"/assets/{asset.id}")
     if asset.trading_status == "active":
         requote_market_maker(db, asset.id)
+        if s.ipo_auction_minutes > 0:
+            _open_ipo_auction(db, asset, mm, now)
     return asset
+
+
+def _open_ipo_auction(db: Session, asset: MarketAsset, mm: User, now) -> None:
+    """공모 경매: the market maker offers part of the float at the 공모가 (the floor); for
+    ipo_auction_minutes everyone bids, then one clearing price (krx.end_vi) — the floor when
+    demand is thin, higher when it is strong. Continuous trading starts from there."""
+    s = get_settings()
+    offer = max(1, asset.shares_outstanding * s.ipo_offer_bps // 10_000)
+    left = offer
+    while left > 0:  # one order can hold at most max_order_quantity shares
+        qty = min(left, s.max_order_quantity)
+        place_order(db, mm, OrderRequest(asset.id, "sell", "limit", qty, asset.reference_price,
+                                         f"mm:ipo:{uuid.uuid4().hex}"))
+        left -= qty
+    asset.vi_until = now + timedelta(minutes=s.ipo_auction_minutes)
+    asset.vi_kind = "ipo"
+    asset.vi_last_at = now
+    db.flush()
+    write_audit(db, "asset.ipo_auction_open", target_type="asset", target_id=asset.id,
+                metadata={"offer": offer, "floor": asset.reference_price, "until": asset.vi_until.isoformat()})
 
 
 def _require_admin(db: Session, actor_id: int | None) -> None:

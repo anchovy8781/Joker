@@ -55,7 +55,7 @@ export default function Home() {
   return (
     <div className="space-y-5">
       {notices.data && notices.data.length > 0 && (
-        <div className="rounded-2xl bg-sky-500/10 px-4 py-3 text-sm [overflow-wrap:anywhere]">📢 <b>{notices.data[0].title}</b> — {notices.data[0].body}</div>
+        <div className="rounded-2xl bg-sky-500/10 px-4 py-3 text-sm [overflow-wrap:anywhere]"><b>{notices.data[0].title}</b> — {notices.data[0].body}</div>
       )}
 
       {user && a ? (
@@ -96,7 +96,7 @@ export default function Home() {
       <NicknameNudge />
       {user && (
         <Link href="/missions" className="flex items-center justify-between rounded-3xl bg-gradient-to-r from-amber-500/20 to-pink-500/15 px-5 py-4">
-          <span className="font-bold">🎰 오늘의 룰렛 · 🔮 주가 예측</span><span className="text-sm text-muted">하러 가기 ›</span>
+          <span className="font-bold">오늘의 룰렛 · 주가 예측</span><span className="text-sm text-muted">하러 가기 ›</span>
         </Link>
       )}
       <ErrorBox error={assets.error} />

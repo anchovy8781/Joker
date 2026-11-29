@@ -10,7 +10,7 @@ import { api, ApiError, type Account, type ListingRequest, type ListingWindow } 
 import { credits, dateTime, kstTime } from "@/lib/format";
 import { useApi } from "@/lib/hooks";
 
-const STATUS: Record<string, string> = { pending: "⏳ 심사 중", listed: "✅ 상장됨", rejected: "✕ 거절", delisted: "상장 폐지" };
+const STATUS: Record<string, string> = { pending: "심사 중", listed: "상장됨", rejected: "✕ 거절", delisted: "상장 폐지" };
 
 export default function Listings() {
   const { user, ready } = useAuth();
@@ -53,7 +53,7 @@ export default function Listings() {
 
   return (
     <div className="space-y-4">
-      <Card title="📝 상장 요청">
+      <Card title="상장 요청">
         {w && (
           w.limit_reached ? (
             <div role="alert" className="mb-3 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-200">
@@ -61,7 +61,7 @@ export default function Listings() {
             </div>
           ) : !w.open ? (
             <div className="mb-3 rounded-xl border border-line bg-panel2 p-3 text-sm">
-              🕖 상장 요청은 매일 <b>오후 7시</b>부터 가능합니다. 다음 접수: {kstTime(w.next_opens_at)}
+              상장 요청은 매일 <b>오후 7시</b>부터 가능합니다. 다음 접수: {kstTime(w.next_opens_at)}
             </div>
           ) : (
             <div className="mb-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm">
@@ -76,7 +76,7 @@ export default function Listings() {
           </div>
           {tickets > 0 && (
             <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-primary/40 bg-primary/10 px-3 py-2.5 text-sm">
-              <span>🎟 상장요청권 사용 <span className="text-muted">(보유 {tickets}장 · 비용 없이 언제든)</span></span>
+              <span>상장요청권 사용 <span className="text-muted">(보유 {tickets}장 · 비용 없이 언제든)</span></span>
               <input type="checkbox" className="h-4 w-4" checked={useTicket} onChange={(e) => setUseTicket(e.target.checked)} />
             </label>
           )}
@@ -107,7 +107,7 @@ export default function Listings() {
             {mine.data.map((r) => (
               <li key={r.id} className="flex items-center justify-between gap-2 py-2 text-sm">
                 <div className="min-w-0"><div className="truncate">{r.title}</div><div className="font-mono text-[11px] text-muted">{r.youtube_channel_id}</div></div>
-                <div className="text-right"><div>{STATUS[r.listing_status] ?? r.listing_status}{r.ticket_used && <span className="text-xs text-muted"> · 🎟</span>}{r.listing_status === "rejected" && r.fee_paid > 0 && <span className="text-xs text-muted"> · 환불됨</span>}</div><div className="text-xs text-muted">{dateTime(r.created_at)}</div></div>
+                <div className="text-right"><div>{STATUS[r.listing_status] ?? r.listing_status}{r.ticket_used && <span className="text-xs text-muted"> · 요청권 사용</span>}{r.listing_status === "rejected" && r.fee_paid > 0 && <span className="text-xs text-muted"> · 환불됨</span>}</div><div className="text-xs text-muted">{dateTime(r.created_at)}</div></div>
               </li>
             ))}
           </ul>

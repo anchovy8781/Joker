@@ -58,12 +58,82 @@ def set_nickname(db: Session, user: User, nickname: str) -> str:
     return nick
 
 
+# ---------------------------------------------------------------- 프로필
+COLORS = ("blue", "violet", "pink", "orange", "green", "teal", "gold", "slate")
+
+
+def update_profile(db: Session, user: User, color: str | None, bio: str | None) -> dict:
+    if color is not None:
+        if color not in COLORS:
+            raise AppError(422, "INVALID_COLOR", "고를 수 있는 색이 아니에요")
+        user.profile_color = color
+    if bio is not None:
+        bio = " ".join(bio.split())[:80]
+        user.bio = bio or None
+    db.flush()
+    return {"profile_color": user.profile_color, "bio": user.bio}
+
+
+def profile(db: Session, name: str) -> dict:
+    """Public profile: who they are, how they invest, what they achieved (never their cash)."""
+    from app.models import Account, Position
+    from app.services import products
+    from app.services.progress import progress, tier_for
+
+    low = name.strip().lower()
+    u = db.execute(select(User).where(((func.lower(User.nickname) == low) | (User.normalized_username == low)),
+                                      User.role.in_(("user", "admin")))).scalars().first()
+    if u is None:
+        raise AppError(404, "NOT_FOUND", "사용자를 찾을 수 없어요")
+    acct = db.get(Account, u.id)
+    holdings = db.execute(select(Position, MarketAsset, Channel).join(MarketAsset, MarketAsset.id == Position.asset_id)
+                          .join(Channel, Channel.id == MarketAsset.channel_id)
+                          .where(Position.user_id == u.id, Position.quantity > 0)).all()
+    pv = sum(p.quantity * a.current_price for p, a, _ in holdings) + products.holdings_value(db, [u.id]).get(u.id, 0)
+    equity = acct.cash_balance + pv
+    prog = progress(db, u.id, equity)
+    from app.config import get_settings
+
+    grant = get_settings().signup_grant
+    listed = db.execute(select(MarketAsset, Channel).join(Channel, Channel.id == MarketAsset.channel_id)
+                        .where(Channel.requested_by == u.id, Channel.listing_status == "listed")).all()
+    preds = dict(db.execute(select(Prediction.status, func.count(Prediction.id)).where(
+        Prediction.user_id == u.id).group_by(Prediction.status)).all())
+    spins = db.execute(select(RouletteSpin).where(RouletteSpin.user_id == u.id)).scalars().all()
+    badges = []
+    if listed:
+        badges.append({"key": "lister", "label": "상장 개척자", "desc": f"채널 {len(listed)}개를 상장시켰어요"})
+    if _streak(db, u.id) >= 3 or preds.get("won", 0) >= 10:
+        badges.append({"key": "oracle", "label": "예언가", "desc": "주가 예측 3연승 또는 10회 적중"})
+    if equity >= grant * 2:
+        badges.append({"key": "doubler", "label": "자산 2배", "desc": "시작 자산의 두 배를 넘겼어요"})
+    if len(holdings) >= 5:
+        badges.append({"key": "diversified", "label": "분산 투자자", "desc": "5개 이상 종목 보유"})
+    if any(s.prize in ("c100k", "ticket") for s in spins):
+        badges.append({"key": "lucky", "label": "럭키", "desc": "룰렛 대박 당첨"})
+    if len(spins) >= 7:
+        badges.append({"key": "regular", "label": "개근", "desc": "룰렛 7일 이상"})
+    top = sorted(holdings, key=lambda r: r[0].quantity * r[1].current_price, reverse=True)[:3]
+    return {
+        "name": u.nickname or u.username, "color": u.profile_color or "blue", "bio": u.bio,
+        "joined_at": u.created_at, "tier": tier_for(equity)[0], "level": prog["level"],
+        "return_pct": round((equity - grant) / grant * 100, 2),
+        "listed": [{"asset_id": a.id, "symbol": a.symbol, "title": c.title.replace("[DEMO] ", ""), "price": a.current_price}
+                   for a, c in listed],
+        "top_holdings": [{"asset_id": a.id, "title": c.title.replace("[DEMO] ", ""),
+                          "weight": round(p.quantity * a.current_price / pv * 100, 1) if pv else 0}
+                         for p, a, c in top],
+        "predictions": {"won": preds.get("won", 0), "lost": preds.get("lost", 0), "streak": _streak(db, u.id)},
+        "badges": badges,
+    }
+
+
 # ---------------------------------------------------------------- 출석 룰렛
 # (prize key, label, credits, weight) — about 7,700 credits on average
 PRIZES = [
     ("c1k", "1,000 크레딧", 1_000, 40), ("c3k", "3,000 크레딧", 3_000, 25), ("c5k", "5,000 크레딧", 5_000, 15),
-    ("c10k", "10,000 크레딧", 10_000, 10), ("c30k", "30,000 크레딧", 30_000, 6), ("c100k", "100,000 크레딧 🎉", 100_000, 3),
-    ("ticket", "상장요청권 1장 🎟", 0, 1),
+    ("c10k", "10,000 크레딧", 10_000, 10), ("c30k", "30,000 크레딧", 30_000, 6), ("c100k", "100,000 크레딧", 100_000, 3),
+    ("ticket", "상장요청권 1장", 0, 1),
 ]
 
 
@@ -172,11 +242,11 @@ def resolve_due(db: Session, user_id: int | None = None, now: datetime | None = 
             db.flush()
             _reward(db, db.get(User, p.user_id), p.reward, "prediction", str(p.id),
                     f"주가 예측 적중 ({streak}연승)")
-            msg = f"{asset.symbol} {p.start_price:,} → {end:,} 적중! +{p.reward:,} 크레딧" + (f" 🔥 {streak}연승" if streak > 1 else "")
+            msg = f"{asset.symbol} {p.start_price:,} → {end:,} 적중! +{p.reward:,} 크레딧" + (f" {streak}연승" if streak > 1 else "")
         else:
             p.status = "lost"
             msg = f"{asset.symbol} {p.start_price:,} → {end:,} 아쉽게 빗나갔어요"
-        notify(db, p.user_id, "prediction", "🔮 주가 예측 결과", msg, f"/assets/{p.asset_id}")
+        notify(db, p.user_id, "prediction", "주가 예측 결과", msg, f"/assets/{p.asset_id}")
         done += 1
     db.flush()
     return done
@@ -203,12 +273,12 @@ def my_predictions(db: Session, user: User, limit: int = 30) -> dict:
 
 # ---------------------------------------------------------------- 시장 뉴스
 EVENT_NEWS = {
-    "new_long_video": ("🎬", "{t}, 새 롱폼 영상 공개 — 기대감 반영"),
-    "new_short_video": ("📱", "{t}, 새 쇼츠 업로드"),
-    "trending": ("🔥", "{t}, YouTube 인기 급상승 진입"),
-    "growth_acceleration": ("📈", "{t}, 구독자 증가 속도 빨라져"),
-    "subscriber_loss": ("📉", "{t}, 구독자 감소세"),
-    "sustained_view_decline": ("🥶", "{t}, 조회수 2주 연속 부진"),
+    "new_long_video": ("", "{t}, 새 롱폼 영상 공개 — 기대감 반영"),
+    "new_short_video": ("", "{t}, 새 쇼츠 업로드"),
+    "trending": ("", "{t}, YouTube 인기 급상승 진입"),
+    "growth_acceleration": ("", "{t}, 구독자 증가 속도 빨라져"),
+    "subscriber_loss": ("", "{t}, 구독자 감소세"),
+    "sustained_view_decline": ("", "{t}, 조회수 2주 연속 부진"),
 }
 
 
@@ -227,38 +297,48 @@ def news(db: Session, limit: int = 30) -> list[dict]:
     for a, c in assets:
         if c.listed_at and now - c.listed_at <= timedelta(days=3):
             who = display_name(listers.get(c.requested_by)) if c.requested_by else "운영자"
-            out.append({"at": c.listed_at, "icon": "🔔", "asset_id": a.id, "kind": "listing",
+            out.append({"at": c.listed_at, "icon": "", "asset_id": a.id, "kind": "listing",
                         "text": f"[신규 상장] {title(c)} — 공모가 {a.reference_price:,} · {a.shares_outstanding:,}주 · 상장자 {who}"})
         if a.vi_until and a.vi_until > now:
-            out.append({"at": a.vi_last_at or now, "icon": "⚡", "asset_id": a.id, "kind": "vi",
+            out.append({"at": a.vi_last_at or now, "icon": "", "asset_id": a.id, "kind": "vi",
                         "text": f"{title(c)} {'정적' if a.vi_kind == 'static' else '동적'} VI 발동 — 단일가 매매 중"})
         elif a.vi_last_at and now - a.vi_last_at <= timedelta(hours=2):
-            out.append({"at": a.vi_last_at, "icon": "⚡", "asset_id": a.id, "kind": "vi",
+            out.append({"at": a.vi_last_at, "icon": "", "asset_id": a.id, "kind": "vi",
                         "text": f"{title(c)} 급변동으로 VI 발동했었어요"})
         if a.previous_price:
             ch = (a.current_price - a.previous_price) / a.previous_price * 100
             if ch >= 25:
-                out.append({"at": a.last_trade_at or now, "icon": "🚀", "asset_id": a.id, "kind": "limit",
+                out.append({"at": a.last_trade_at or now, "icon": "", "asset_id": a.id, "kind": "limit",
                             "text": f"{title(c)} 상한가 근접 {ch:+.1f}%"})
             elif ch <= -25:
-                out.append({"at": a.last_trade_at or now, "icon": "💥", "asset_id": a.id, "kind": "limit",
+                out.append({"at": a.last_trade_at or now, "icon": "", "asset_id": a.id, "kind": "limit",
                             "text": f"{title(c)} 하한가 근접 {ch:+.1f}%"})
     movers = sorted((a for a, _ in assets if a.previous_price), key=lambda a: (a.current_price - a.previous_price) / a.previous_price)
     for a in movers[-2:][::-1]:
         ch = (a.current_price - a.previous_price) / a.previous_price * 100
         if ch >= 3:
-            out.append({"at": a.last_trade_at or now, "icon": "📈", "asset_id": a.id, "kind": "mover",
+            out.append({"at": a.last_trade_at or now, "icon": "", "asset_id": a.id, "kind": "mover",
                         "text": f"오늘의 급등주: {title(by_id[a.id][1])} {ch:+.1f}%"})
     for a in movers[:2]:
         ch = (a.current_price - a.previous_price) / a.previous_price * 100
         if ch <= -3:
-            out.append({"at": a.last_trade_at or now, "icon": "📉", "asset_id": a.id, "kind": "mover",
+            out.append({"at": a.last_trade_at or now, "icon": "", "asset_id": a.id, "kind": "mover",
                         "text": f"오늘의 급락주: {title(by_id[a.id][1])} {ch:+.1f}%"})
     for e in db.execute(select(MarketEvent).where(MarketEvent.observed_at >= now - timedelta(days=2))
                         .order_by(MarketEvent.observed_at.desc()).limit(40)).scalars():
-        if e.asset_id in by_id and e.event_type in EVENT_NEWS:
+        if e.asset_id in by_id and e.event_type == "ipo_result":
+            d = e.details_json or {}
+            comp = f" · 경쟁률 {d['competition']}:1" if d.get("competition") else ""
+            out.append({"at": e.observed_at, "icon": "", "asset_id": e.asset_id, "kind": "listing",
+                        "text": f"{title(by_id[e.asset_id][1])} 공모 경매 마감 — 확정 공모가 {d.get('price', 0):,}{comp}"})
+        elif e.asset_id in by_id and e.event_type in EVENT_NEWS:
             icon, tpl = EVENT_NEWS[e.event_type]
             out.append({"at": e.observed_at, "icon": icon, "asset_id": e.asset_id, "kind": "event",
                         "text": tpl.format(t=title(by_id[e.asset_id][1]))})
+    from app.models import Product
+
+    for p in db.execute(select(Product).where(Product.created_at >= now - timedelta(days=3))).scalars():
+        out.append({"at": p.created_at, "icon": "", "asset_id": None, "kind": "product",
+                    "text": f"[신상품] {p.name} 출시 — {p.description}"})
     out.sort(key=lambda n: n["at"], reverse=True)
     return out[:limit]

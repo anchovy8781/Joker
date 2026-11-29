@@ -11,7 +11,7 @@ type Row = {
 };
 type League = { bots: Row[]; last_eval: string | null; history: { at: string; top: { name: string; ret: number; reward: number }[] }[]; interval_minutes: number };
 
-const MEDAL = ["🥇", "🥈", "🥉"];
+const MEDAL = ["1위", "2위", "3위"];
 const GROUP_TONE: Record<string, string> = { 개인: "bg-gray-500/15", 기관: "bg-blue-500/15", 외국인: "bg-emerald-500/15", 세력: "bg-red-500/15" };
 
 /** 봇 리그 (operators only): virtual traders ranked by return; winners get rewards and more order flow. */

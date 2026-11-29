@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
-import { NicknameForm } from "@/components/Fun";
+import { NicknameForm, ProfileEditor } from "@/components/Fun";
 import { Card, DemoBadge, Empty, ErrorBox, LoginPrompt, PnL } from "@/components/ui";
 import { api, ApiError, type Account, type LedgerEntry, type MyTrade, type Order, type Position } from "@/lib/api";
 import { credits, dateTime, orderStatusLabel, reasonLabel, signed } from "@/lib/format";
@@ -20,6 +20,7 @@ type RiskInfo = { risk_level: string; status: string; events: { id: number; even
 export default function Portfolio() {
   const { user, ready } = useAuth();
   const [tab, setTab] = useState<"positions" | "orders" | "trades" | "ledger" | "account">("positions");
+  useEffect(() => { if (new URLSearchParams(window.location.search).get("tab") === "account") setTab("account"); }, []);
   const account = useApi<Account>(user ? "/api/account" : null, 15_000);
   const positions = useApi<Position[]>(user ? "/api/account/positions" : null, 15_000);
   const orders = useApi<Order[]>(user ? "/api/orders?limit=100" : null, 15_000);
@@ -178,6 +179,7 @@ export default function Portfolio() {
       )}
 
       {tab === "account" && <Card title="닉네임"><NicknameForm /></Card>}
+      {tab === "account" && <Card title="프로필 꾸미기"><ProfileEditor /></Card>}
       {tab === "account" && <AccountTab risk={risk.data} reload={risk.reload} />}
     </div>
   );

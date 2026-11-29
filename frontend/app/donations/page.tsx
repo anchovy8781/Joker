@@ -41,12 +41,12 @@ export default function Donations() {
       {box && (
         <div className="grid grid-cols-2 gap-3">
           <Stat label="오늘 받은 기부" value={credits(box.received_today)}
-            sub={<span className={box.full ? "text-amber-300" : "text-muted"}>{box.full ? "🎁 기부함이 가득 찼어요" : `남은 한도 ${credits(box.receive_remaining)}`}</span>} />
+            sub={<span className={box.full ? "text-amber-300" : "text-muted"}>{box.full ? "기부함이 가득 찼어요" : `남은 한도 ${credits(box.receive_remaining)}`}</span>} />
           <Stat label="오늘 보낸 기부" value={credits(box.sent_today)} sub={<span className="text-muted">남은 한도 {credits(box.send_remaining)}</span>} />
         </div>
       )}
-      <Card title="🎁 채팅 기부함" right={<Link href="/chat" className="text-sm text-muted">채팅방 가기 ›</Link>}>
-        <p className="text-sm text-muted">채팅방에서 <b className="text-text">＋ → 🎁 기부함 만들기</b>로 목표 금액(최대 500,000)을 정해 모금할 수 있어요. 기부함은 하루에 1번 만들 수 있고 24시간 동안 열려 있어요.</p>
+      <Card title="채팅 기부함" right={<Link href="/chat" className="text-sm text-muted">채팅방 가기 ›</Link>}>
+        <p className="text-sm text-muted">채팅방에서 <b className="text-text">＋ → 기부함 만들기</b>로 목표 금액(최대 500,000)을 정해 모금할 수 있어요. 기부함은 하루에 1번 만들 수 있고 24시간 동안 열려 있어요.</p>
         <p className="mt-2 text-sm">{data?.my_boxes?.can_open_today === false ? "오늘은 이미 기부함을 만들었어요. 내일 다시 만들 수 있어요." : "✓ 오늘 기부함을 만들 수 있어요."}</p>
         {data?.my_boxes && data.my_boxes.boxes.length > 0 && (
           <ul className="mt-3 space-y-2">
@@ -61,7 +61,7 @@ export default function Donations() {
           </ul>
         )}
       </Card>
-      <Card title="💝 직접 선물하기">
+      <Card title="직접 선물하기">
         <form onSubmit={send} className="space-y-3">
           <label className="block text-xs text-muted">받는 사람 아이디
             <input className="input mt-1" value={to} onChange={(e) => setTo(e.target.value)} autoComplete="off" />

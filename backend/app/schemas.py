@@ -32,6 +32,8 @@ class UserOut(Out):
     id: int
     username: str
     nickname: str | None = None
+    profile_color: str | None = None
+    bio: str | None = None
     role: str
     status: str
     risk_level: str

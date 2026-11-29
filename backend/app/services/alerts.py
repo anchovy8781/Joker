@@ -65,6 +65,6 @@ def check_all(db: Session) -> int:
     for a, symbol, price in rows:
         a.triggered_at = now
         word = "이상" if a.direction == "above" else "이하"
-        notify(db, a.user_id, "price_alert", f"🔔 {symbol} {a.target_price:,} {word} 도달",
+        notify(db, a.user_id, "price_alert", f"{symbol} {a.target_price:,} {word} 도달",
                f"현재가 {price:,}", f"/assets/{a.asset_id}")
     return len(rows)

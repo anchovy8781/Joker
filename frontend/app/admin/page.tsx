@@ -20,7 +20,7 @@ type Recon = { id: number; status: string; checked_accounts: number; mismatches:
 type PU = { id: number; symbol: string; effective_date: string; status: string; old_price: number; new_price: number; error: string | null };
 type Ticket = { id: number; status: string; reason?: string; message?: string; target_type?: string; target_id?: string | null; user_id?: number; created_at: string; resolution: string | null };
 
-const TABS = [["overview", "운영 현황"], ["listing", "상장 승인"], ["users", "사용자"], ["bots", "🤖 봇 리그"], ["settings", "⚙ 설정"], ["chat", "채팅 관리"], ["risk", "위험 이벤트"], ["audit", "감사 로그"], ["jobs", "작업·가격 갱신"], ["recon", "원장 대사"], ["tickets", "신고·이의"], ["notice", "공지"]] as const;
+const TABS = [["overview", "운영 현황"], ["listing", "상장 승인"], ["users", "사용자"], ["bots", "봇 리그"], ["settings", "설정"], ["chat", "채팅 관리"], ["risk", "위험 이벤트"], ["audit", "감사 로그"], ["jobs", "작업·가격 갱신"], ["recon", "원장 대사"], ["tickets", "신고·이의"], ["notice", "공지"]] as const;
 
 export default function AdminPage() {
   const { user, ready } = useAuth();
@@ -270,7 +270,7 @@ function Users() {
                 <div className="mt-3 space-y-3 border-t border-line pt-3 text-sm">
                   <div className="text-muted">현금 ₩{credits(u.cash)} · 보유 주식 평가 ₩{credits(u.holdings_value)}</div>
                   <div>
-                    <div className="mb-1.5 font-semibold">🎟 상장요청권 <span className="font-normal text-muted">보유 {u.listing_tickets ?? 0}장</span></div>
+                    <div className="mb-1.5 font-semibold">상장요청권 <span className="font-normal text-muted">보유 {u.listing_tickets ?? 0}장</span></div>
                     <div className="grid grid-cols-4 gap-2">
                       {[1, 3, 5].map((n) => (
                         <button key={n} className="btn-primary py-2" disabled={busy}

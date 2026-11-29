@@ -79,7 +79,7 @@ export default function AssetsPage() {
         </div>
       </div>
 
-      <input className="input rounded-2xl border-0 bg-panel py-3.5 font-sans text-base" placeholder="🔍  종목명, 채널명, @핸들 검색"
+      <input className="input rounded-2xl border-0 bg-panel py-3.5 font-sans text-base" placeholder=" 종목명, 채널명, @핸들 검색"
         value={q} onChange={(e) => setQ(e.target.value)} aria-label="검색" />
 
       <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4" role="tablist" aria-label="정렬">
@@ -92,9 +92,9 @@ export default function AssetsPage() {
       <details className="rounded-3xl bg-panel px-5 py-4">
         <summary className="cursor-pointer text-base font-bold">시세는 이렇게 움직여요</summary>
         <ul className="mt-3 space-y-2 text-sm text-muted">
-          <li>📈 실제 유튜브 지표(구독자·조회수 증가 속도, 좋아요 반응)가 매일의 기준 가격을 움직여요.</li>
-          <li>🔁 게임 안 매수·매도가 체결되는 순간 가격이 바뀌어요. 거래가 몰릴수록 크게 움직여요.</li>
-          <li>🔥 신규 영상·유명인 신규 채널은 할증 수수료가 붙어요 (손실 매도 시 매도 수수료 면제).</li>
+          <li>실제 유튜브 지표(구독자·조회수 증가 속도, 좋아요 반응)가 매일의 기준 가격을 움직여요.</li>
+          <li>게임 안 매수·매도가 체결되는 순간 가격이 바뀌어요. 거래가 몰릴수록 크게 움직여요.</li>
+          <li>신규 영상·유명인 신규 채널은 할증 수수료가 붙어요 (손실 매도 시 매도 수수료 면제).</li>
           <li>상승은 <span className="text-up">빨강</span>, 하락은 <span className="text-down">파랑</span>으로 표시돼요.</li>
         </ul>
       </details>

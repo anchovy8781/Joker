@@ -124,7 +124,7 @@ export default function AssetPage() {
       </div>
       {a.fee_surcharge_reason && (
         <div className="rounded-xl border border-orange-500/50 bg-orange-500/10 px-4 py-2 text-sm text-orange-200">
-          🔥 {a.fee_surcharge_reason === "new_video" ? "신규 영상 업로드" : "유명인 신규 채널"} 할증 수수료 {a.fee_bps / 100}% 적용 중
+          {a.fee_surcharge_reason === "new_video" ? "신규 영상 업로드" : "유명인 신규 채널"} 할증 수수료 {a.fee_bps / 100}% 적용 중
           {a.fee_surcharge_until && ` (${dateTime(a.fee_surcharge_until)}까지)`} · 손실 매도 시 매도 수수료 면제
         </div>
       )}
@@ -240,7 +240,7 @@ export default function AssetPage() {
             <div id="order" className="flex gap-1">
               <button onClick={() => setPanel("order")} className={`rounded-full px-2 py-0.5 ${panel === "order" ? "bg-panel2" : "text-muted"}`}>주문</button>
               <button onClick={() => setPanel("auto")} className={`rounded-full px-2 py-0.5 ${panel === "auto" ? "bg-panel2" : "text-muted"}`}>자동 매매</button>
-              <button onClick={() => setPanel("alert")} className={`rounded-full px-2 py-0.5 ${panel === "alert" ? "bg-panel2" : "text-muted"}`}>🔔 알림</button>
+              <button onClick={() => setPanel("alert")} className={`rounded-full px-2 py-0.5 ${panel === "alert" ? "bg-panel2" : "text-muted"}`}>알림</button>
             </div>}>
             {panel === "alert" ? (user ? <PriceAlerts assetId={a.id} current={a.current_price} /> : <p className="text-sm text-muted">로그인 후 이용하세요.</p>)
               : panel === "auto" ? (user ? <AutoOrderPanel asset={a} /> : <p className="text-sm text-muted">로그인 후 이용하세요.</p>) : <>
@@ -283,7 +283,7 @@ export default function AssetPage() {
             </Card>
           </div>
           <div className={tabCls("talk")}>
-            <Card title={`💬 ${a.symbol} 종목방`}><ChatBox room={`asset:${a.id}`} height="h-[55vh] lg:h-64" /></Card>
+            <Card title={`${a.symbol} 종목방`}><ChatBox room={`asset:${a.id}`} height="h-[55vh] lg:h-64" /></Card>
           </div>
         </div>
       </div>
@@ -348,6 +348,32 @@ function PriceTicker({ price }: { price: number }) {
 }
 
 /** 변동성완화장치 (VI) countdown, or a 상한가/하한가 notice when the price sits at the limit. */
+/** 공모 경매: live demand and where it would clear now; bids are ordinary limit buys. */
+function IpoBanner({ a, left }: { a: Asset; left: number }) {
+  const ind = useApi<{ floor: number; price: number; volume: number; offer: number; demand: number; bidders: number; competition: number | null }>(
+    `/api/assets/${a.id}/auction`, 5_000);
+  const d = ind.data;
+  return (
+    <section className="rounded-2xl border border-blue-500/40 bg-blue-500/10 p-4">
+      <div className="flex items-baseline justify-between">
+        <b className="text-[15px]">공모 경매 진행 중</b>
+        <span className="text-lg font-extrabold tabular-nums">{Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}</span>
+      </div>
+      {d && (
+        <div className="mt-2 grid grid-cols-3 gap-2 text-center text-sm">
+          <div className="rounded-xl bg-panel p-2"><div className="text-xs text-muted">공모가 하단</div><div className="font-bold tabular-nums">₩{credits(d.floor)}</div></div>
+          <div className="rounded-xl bg-panel p-2"><div className="text-xs text-muted">예상 체결가</div><div className="font-bold tabular-nums text-up">₩{credits(d.price)}</div></div>
+          <div className="rounded-xl bg-panel p-2"><div className="text-xs text-muted">경쟁률</div><div className="font-bold tabular-nums">{d.competition != null ? `${d.competition}:1` : "—"}</div></div>
+        </div>
+      )}
+      <p className="mt-2 text-xs text-muted">
+        {d ? `공모 ${credits(d.offer)}주에 ${d.bidders}명이 ${credits(d.demand)}주를 청약했어요. ` : ""}
+        원하는 가격으로 지정가 매수를 넣으면 경매에 참여해요. 끝나면 모두 한 가격으로 체결되고, 수요가 많을수록 공모가가 올라가요.
+      </p>
+    </section>
+  );
+}
+
 function ViBanner({ a }: { a: Asset }) {
   const [now, setNow] = useState(() => Date.now());
   const until = a.vi_until ? new Date(a.vi_until).getTime() : 0;
@@ -356,18 +382,19 @@ function ViBanner({ a }: { a: Asset }) {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [until]);
+  if (until > now && a.vi_kind === "ipo") return <IpoBanner a={a} left={Math.ceil((until - now) / 1000)} />;
   if (until > now) {
     const left = Math.ceil((until - now) / 1000);
     return (
       <div role="status" className="rounded-xl border border-amber-500/50 bg-amber-500/10 px-4 py-2 text-sm">
-        ⚡ <b>{a.vi_kind === "static" ? "정적" : "동적"} VI 발동</b> · 단일가 매매 중 ({Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")} 남음)
+        <b>{a.vi_kind === "static" ? "정적" : "동적"} VI 발동</b> · 단일가 매매 중 ({Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")} 남음)
         <div className="text-xs text-muted">가격이 급하게 움직여 2분간 주문을 모은 뒤 한 가격으로 체결합니다. 그동안 즉시 체결은 없어요.</div>
       </div>
     );
   }
   if (a.upper_limit && a.current_price >= a.upper_limit)
-    return <div className="rounded-xl bg-up/10 px-4 py-2 text-sm font-semibold text-up">🔺 상한가 · 오늘은 더 오를 수 없어요</div>;
+    return <div className="rounded-xl bg-up/10 px-4 py-2 text-sm font-semibold text-up">상한가 · 오늘은 더 오를 수 없어요</div>;
   if (a.lower_limit && a.current_price <= a.lower_limit)
-    return <div className="rounded-xl bg-down/10 px-4 py-2 text-sm font-semibold text-down">🔻 하한가 · 오늘은 더 내릴 수 없어요</div>;
+    return <div className="rounded-xl bg-down/10 px-4 py-2 text-sm font-semibold text-down">하한가 · 오늘은 더 내릴 수 없어요</div>;
   return null;
 }

@@ -43,6 +43,8 @@ def _initial_prefs(kind: str) -> dict[str, float]:
         return {"trend": 0.0, "value": 0.6, "flow": 0.0, "contrarian": 0.2}
     if kind == "foreign":
         return {"trend": 0.6, "value": 0.0, "flow": 0.3, "contrarian": 0.0}
+    if kind == "tycoon":  # buys what is cheap and waits, or rides big trends
+        return {"trend": 0.3, "value": 0.5, "flow": 0.0, "contrarian": 0.3}
     return {s: 0.0 for s in STRATEGIES}
 
 
@@ -164,7 +166,7 @@ def evaluate(db: Session, users: list[User], now: datetime, force: bool = False)
         b["conv"] = round(max(CONV_MIN, min(CONV_MAX, conv)), 4)
         reward = 0
         if i < len(REWARD_SHARE) and ret > 0:
-            reward = int(p.capital * REWARD_SHARE[i])
+            reward = min(int(p.capital * REWARD_SHARE[i]), 5_000_000)  # 거부 bots must not mint 수억 a round
             post_entry(db, lock_account(db, u.id), entry_type="system_funding", amount=reward,
                        transaction_id=uuid.uuid4(), reference_type="bot_reward",
                        reference_id=f"{now.strftime('%Y-%m-%dT%H:%M')}:{u.id}",
@@ -176,7 +178,7 @@ def evaluate(db: Session, users: list[User], now: datetime, force: bool = False)
         if i < 3:
             top.append({"name": u.username, "ret": round(ret, 6), "reward": reward})
     # The weakest desks partly copy the best desk of their kind (imitation of what works).
-    for kind in ("institution", "foreign"):
+    for kind in ("institution", "foreign", "tycoon"):
         desks = [(ret, u) for ret, u, p in period if p.kind == kind]
         if len(desks) >= 2 and desks[0][0] > desks[-1][0]:
             best, worst = bot(desks[0][1].username), bot(desks[-1][1].username)
@@ -206,7 +208,7 @@ def standings(db: Session) -> dict:
                "return": round((equity.get(u.id, 0) - f) / f, 6) if f else 0.0,
                "last_return": b.get("last_ret"), "rank": b.get("rank"), "conviction": b.get("conv", 1.0),
                "rewards": b.get("rewards", 0), "wins": b.get("wins", 0), "podiums": b.get("podiums", 0)}
-        if p.kind in ("institution", "foreign"):
+        if p.kind in ("institution", "foreign", "tycoon"):
             probs = probabilities(p.username, p.kind)
             best = max(probs, key=probs.get)
             row["strategy"] = {"best": best, "label": STRATEGY_LABEL[best],

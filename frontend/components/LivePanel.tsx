@@ -172,7 +172,7 @@ export function LivePanel({ assetId }: { assetId: number }) {
         <div className="flex items-center justify-between gap-3 rounded-xl bg-panel2 px-3 py-2.5"
           title="가상의 세력(큰손 봇)들이 최근 30분 동안 사고판 수량">
           <div>
-            <div className="text-xs text-muted">🐋 세력 동향 (30분)</div>
+            <div className="text-xs text-muted">세력 동향 (30분)</div>
             <div className={`text-lg font-bold ${L.whales.state === "매집" ? "text-up" : L.whales.state === "분산" ? "text-down" : "text-muted"}`}>
               {L.whales.state === "매집" ? "▲ 매집 중" : L.whales.state === "분산" ? "▼ 분산 중" : "관망"}
             </div>

@@ -1,0 +1,107 @@
+"""공모 경매 and 거부 bots."""
+
+import random as _r
+from datetime import timedelta
+
+from sqlalchemy import select
+
+from app.config import get_settings
+from app.models import MarketAsset, MarketEvent, Order, Trade, User
+from app.security import utcnow
+from app.services import bots, krx, reconciliation
+from app.services.listing import get_market_maker
+from app.services.orders import lock_asset
+from tests.conftest import list_demo_asset
+
+
+def test_ipo_auction_clears_at_the_floor_when_thin_and_higher_when_hot(make_user, db, monkeypatch):
+    monkeypatch.setattr(get_settings(), "ipo_auction_minutes", 30)
+    aid = list_demo_asset(db, symbol="DIPO", price=1_000, shares=10_000)
+    a = db.get(MarketAsset, aid)
+    assert a.vi_kind == "ipo" and a.vi_until > utcnow()
+    mm = get_market_maker(db)
+    offer = db.execute(select(Order).where(Order.asset_id == aid, Order.user_id == mm.id, Order.side == "sell",
+                                           Order.limit_price == 1_000)).scalars().all()
+    assert sum(o.quantity for o in offer) == 1_000  # 10% of the shares at the 공모가
+    # bids come in: hot demand, more than the offer, some well above the floor
+    users = [make_user() for _ in range(3)]
+    for u, (qty, px) in zip(users, ((750, 1_050), (400, 1_100), (250, 1_000))):
+        r = u.order(aid, "buy", qty, price=px)
+        assert r.status_code == 201 and r.json()["order"]["status"] == "scheduled", r.text
+    ind = users[0].get(f"/api/assets/{aid}/auction").json()
+    assert ind["kind"] == "ipo" and ind["demand"] == 1_400 and ind["bidders"] == 3 and ind["price"] > 1_000
+    a = lock_asset(db, aid)
+    out = krx.end_vi(db, a, a.vi_until + timedelta(seconds=1))
+    db.commit()
+    assert out["kind"] == "ipo" and out["price"] > 1_000 and out["volume"] > 0
+    assert db.get(MarketAsset, aid).vi_until is None
+    ev = db.execute(select(MarketEvent).where(MarketEvent.asset_id == aid, MarketEvent.event_type == "ipo_result")).scalar_one()
+    assert ev.details_json["demand"] == 1_400 and ev.details_json["competition"] == 1.4
+    news = users[0].get("/api/notifications").json()
+    assert any(n["kind"] == "ipo_result" for n in news)
+    assert reconciliation.reconcile(db).status == "ok"
+
+
+def test_ipo_thin_demand_clears_at_the_floor(make_user, db, monkeypatch):
+    monkeypatch.setattr(get_settings(), "ipo_auction_minutes", 30)
+    aid = list_demo_asset(db, symbol="DTHIN", price=5_000, shares=200_000)
+    u = make_user()
+    u.order(aid, "buy", 100, price=5_500)
+    a = lock_asset(db, aid)
+    out = krx.end_vi(db, a, a.vi_until + timedelta(seconds=1))
+    db.commit()
+    assert out["price"] == 5_000 and out["volume"] == 100
+    uid = db.execute(select(User.id).where(User.username == u.username)).scalar_one()
+    assert {t.execution_price for t in db.query(Trade).filter_by(asset_id=aid, buyer_id=uid)} == {5_000}
+
+
+def test_bots_bid_in_the_auction_and_tycoons_exist(db, monkeypatch):
+    monkeypatch.setattr(get_settings(), "ipo_auction_minutes", 30)
+    users = bots.ensure_bots(db)
+    db.commit()
+    tycoons = [p for p in bots.PERSONAS if p.kind == "tycoon"]
+    assert len(tycoons) >= 3 and all(p.capital >= 10_000_000_000 for p in tycoons)
+    aid = list_demo_asset(db, symbol="DBID", price=8_000, shares=300_000)
+    now = utcnow()
+    for i in range(30):
+        bots.tape_tick(db, [aid], now=now + timedelta(seconds=4 * i), rng=_r.Random(i))
+    bids = db.execute(select(Order).where(Order.asset_id == aid, Order.status == "scheduled",
+                                          Order.status_reason == krx.VI_REASON)).scalars().all()
+    assert bids and all(o.side == "buy" for o in bids)
+    assert reconciliation.reconcile(db).status == "ok"
+    assert len(users) == len(bots.PERSONAS)
+
+
+def test_products_launch_when_criteria_are_met_and_trade_at_nav(make_user, db):
+    from app.models import Account, Product
+    from app.services import products
+
+    for i, sym in enumerate(("PA", "PB", "PC", "PD")):
+        list_demo_asset(db, symbol=f"D{sym}", price=5_000 + 1_000 * i, shares=100_000)
+    u = make_user()
+    assert not [p for p in u.get("/api/products").json() if p["code"] == "YTX-TOP5"]  # 4 stocks: not yet
+    list_demo_asset(db, symbol="DPE", price=20_000, shares=100_000)
+    lst = u.get("/api/products").json()
+    top = next(p for p in lst if p["code"] == "YTX-TOP5")
+    assert top["nav"] in range(9_990, 10_011) and len(top["components"]) == 5
+    assert abs(sum(c["weight"] for c in top["components"]) - 100) < 1
+    uid = db.execute(select(User.id).where(User.username == u.username)).scalar_one()
+    cash = db.get(Account, uid).cash_balance
+    r = u.post(f"/api/products/{top['id']}/trade", json={"side": "buy", "units": 10})
+    assert r.status_code == 200, r.text
+    nav, fee = r.json()["nav"], r.json()["fee"]
+    db.expire_all()
+    assert db.get(Account, uid).cash_balance == cash - nav * 10 - fee
+    # the basket moves with its stocks
+    a = db.execute(select(MarketAsset).where(MarketAsset.symbol == "DPE")).scalar_one()
+    a.current_price = 30_000
+    db.commit()
+    after = next(p for p in u.get("/api/products").json() if p["code"] == "YTX-TOP5")
+    assert after["nav"] > top["nav"] and after["mine"]["units"] == 10 and after["mine"]["pnl"] > 0
+    assert u.get("/api/account").json()["positions_value"] >= after["nav"] * 10
+    r = u.post(f"/api/products/{top['id']}/trade", json={"side": "sell", "units": 11})
+    assert r.json()["error"]["code"] == "INSUFFICIENT_UNITS"
+    assert u.post(f"/api/products/{top['id']}/trade", json={"side": "sell", "units": 10}).status_code == 200
+    assert reconciliation.reconcile(db).status == "ok"
+    assert db.query(Product).filter_by(code="YTX-TOP5").count() == 1
+    assert any(n["kind"] == "product" for n in u.get("/api/news").json())

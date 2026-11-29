@@ -88,6 +88,8 @@ export type User = {
   id: number;
   username: string;
   nickname?: string | null;
+  profile_color?: string | null;
+  bio?: string | null;
   role: "user" | "admin";
   status: string;
   risk_level: string;
@@ -145,7 +147,7 @@ export type Asset = {
   upper_limit: number; // 상한가
   lower_limit: number; // 하한가
   vi_until: string | null; // 변동성완화장치: 단일가 매매 until
-  vi_kind: "static" | "dynamic" | null;
+  vi_kind: "static" | "dynamic" | "ipo" | null;
   listed_by?: string | null; // 상장자 (nickname), on the stock page
 };
 

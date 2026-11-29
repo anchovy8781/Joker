@@ -279,7 +279,8 @@ def place_order(db: Session, user: User, req: OrderRequest) -> PlaceResult:
         order.status_reason = krx.VI_REASON
         db.flush()
         if user.role != "bot":
-            notify(db, user.id, "order_scheduled", f"{asset.symbol} VI 발동 · 단일가 매매 중",
+            notify(db, user.id, "order_scheduled",
+                   f"{asset.symbol} 공모 경매 참여" if asset.vi_kind == "ipo" else f"{asset.symbol} VI 발동 · 단일가 매매 중",
                    f"주문이 접수됐어요. {asset.vi_until.astimezone(krx.KST).strftime('%H:%M:%S')}에 한 가격으로 체결됩니다 · 주문 #{order.id}",
                    f"/assets/{asset.id}")
         return PlaceResult(order=order)

@@ -56,6 +56,8 @@ class User(Base):
     id: Mapped[int] = _pk()
     username: Mapped[str] = mapped_column(String(32), nullable=False)
     nickname: Mapped[str | None] = mapped_column(String(16))  # shown instead of the login name when set
+    profile_color: Mapped[str | None] = mapped_column(String(16))  # 프로필 theme (see services/fun.py)
+    bio: Mapped[str | None] = mapped_column(String(80))
     normalized_username: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)
     password_hash: Mapped[str | None] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(16), nullable=False, server_default="user")
@@ -108,7 +110,7 @@ class LedgerEntry(Base):
         CheckConstraint(
             "entry_type IN ('signup_grant','trade_buy','trade_sell','trade_fee',"
             "'admin_adjustment','correction','mission_reward','donation_sent','donation_received',"
-            "'admin_grant','listing_fee','listing_fee_refund','system_funding')",
+            "'admin_grant','listing_fee','listing_fee_refund','system_funding','product_buy','product_sell')",
             name="ck_ledger_entry_type",
         ),
         Index(
@@ -731,6 +733,31 @@ class PriceAlert(Base):
     created_at: Mapped[datetime] = _now()
     triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     canceled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Product(Base):
+    """금융상품 (index product / ETF): a fixed basket of stocks; its price (NAV) is the basket's value."""
+
+    __tablename__ = "products"
+
+    id: Mapped[int] = _pk()
+    code: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    description: Mapped[str] = mapped_column(String(300), nullable=False)
+    basket: Mapped[list] = mapped_column(JSONB, nullable=False)  # [{"asset_id": .., "qty": float}]
+    base_nav: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[datetime] = _now()
+
+
+class ProductPosition(Base):
+    __tablename__ = "product_positions"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), primary_key=True)
+    units: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    cost: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    realized_pnl: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
 
 
 class Prediction(Base):

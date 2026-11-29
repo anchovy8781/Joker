@@ -8,6 +8,7 @@ import { api, ApiError } from "@/lib/api";
 import { buzz, toast } from "@/lib/feedback";
 import { credits, timeAgo } from "@/lib/format";
 import { useApi } from "@/lib/hooks";
+import { PROFILE_THEMES } from "@/lib/profile";
 
 const errText = (e: unknown) => (e instanceof ApiError ? e.message : "잠시 후 다시 시도해 주세요");
 
@@ -40,12 +41,45 @@ export function NicknameForm({ compact = false }: { compact?: boolean }) {
   );
 }
 
+/** 프로필 꾸미기: a color theme and a one-line bio for the public profile page. */
+export function ProfileEditor() {
+  const { user, refresh } = useAuth();
+  const [bio, setBio] = useState(user?.bio ?? "");
+  const [busy, setBusy] = useState(false);
+  if (!user) return null;
+  const name = user.nickname || user.username;
+  async function save(body: Record<string, string>) {
+    setBusy(true);
+    try { await api("/api/me/profile", { method: "POST", body }); await refresh(); toast("프로필을 저장했어요", "up"); }
+    catch (err) { toast(errText(err), "warn"); }
+    finally { setBusy(false); }
+  }
+  return (
+    <div className="space-y-3">
+      <div>
+        <div className="mb-1.5 text-sm text-muted">테마 색</div>
+        <div className="flex flex-wrap gap-2">
+          {Object.entries(PROFILE_THEMES).map(([k, cls]) => (
+            <button key={k} aria-label={k} aria-pressed={user.profile_color === k} disabled={busy} onClick={() => save({ color: k })}
+              className={`h-9 w-9 rounded-full bg-gradient-to-br ${cls} ${user.profile_color === k || (!user.profile_color && k === "blue") ? "ring-2 ring-white ring-offset-2 ring-offset-panel" : ""}`} />
+          ))}
+        </div>
+      </div>
+      <div className="flex gap-2">
+        <input className="input flex-1" maxLength={80} placeholder="한 줄 소개" value={bio} onChange={(e) => setBio(e.target.value)} aria-label="한 줄 소개" />
+        <button className="btn-primary shrink-0 px-4" disabled={busy} onClick={() => save({ bio })}>저장</button>
+      </div>
+      <Link href={`/u/${encodeURIComponent(name)}`} className="btn-ghost block py-2 text-center text-sm">내 프로필 보기</Link>
+    </div>
+  );
+}
+
 export function NicknameNudge() {
   const { user } = useAuth();
   if (!user || user.nickname) return null;
   return (
     <section className="rounded-3xl bg-gradient-to-br from-violet-500/20 to-sky-500/10 p-5">
-      <div className="mb-2 font-bold">👋 닉네임을 정해 보세요</div>
+      <div className="mb-2 font-bold">닉네임을 정해 보세요</div>
       <NicknameForm compact />
     </section>
   );
@@ -54,16 +88,22 @@ export function NicknameNudge() {
 // ---------------------------------------------------------------- 시장 뉴스
 type News = { at: string; icon: string; asset_id: number | null; kind: string; text: string };
 
+const NEWS_TAG: Record<string, [string, string]> = {
+  listing: ["상장", "bg-blue-500/15 text-blue-300"], vi: ["VI", "bg-amber-500/15 text-amber-300"],
+  limit: ["급변", "bg-red-500/15 text-red-300"], mover: ["등락", "bg-emerald-500/15 text-emerald-300"],
+  event: ["채널", "bg-violet-500/15 text-violet-300"], product: ["상품", "bg-teal-500/15 text-teal-300"],
+};
+
 export function NewsFeed({ limit = 8 }: { limit?: number }) {
   const { data } = useApi<News[]>(`/api/news?limit=${limit}`, 20_000);
   return (
-    <Card title="📰 시장 뉴스" right={<span className="text-xs text-muted">실시간</span>}>
+    <Card title="시장 뉴스" right={<span className="text-xs text-muted">실시간</span>}>
       {!data ? <Empty>불러오는 중…</Empty> : data.length === 0 ? <Empty>아직 소식이 없어요</Empty> : (
         <ul className="divide-y divide-line">
           {data.map((n, i) => (
             <li key={i}>
               <Link href={n.asset_id ? `/assets/${n.asset_id}` : "#"} className="flex items-start gap-3 py-2.5">
-                <span className="text-xl leading-6" aria-hidden>{n.icon}</span>
+                <span className={`mt-0.5 w-11 shrink-0 rounded-md py-0.5 text-center text-[11px] font-bold ${NEWS_TAG[n.kind]?.[1] ?? "bg-panel2 text-muted"}`}>{NEWS_TAG[n.kind]?.[0] ?? "소식"}</span>
                 <span className="min-w-0 flex-1 text-[15px] leading-6">{n.text}</span>
                 <span className="shrink-0 pt-0.5 text-xs text-muted">{timeAgo(n.at)}</span>
               </Link>
@@ -100,7 +140,7 @@ export function RouletteCard() {
       setAngle((a) => a - (a % 360) + target);
       setTimeout(() => {
         setResult(r.label); setSpinning(false);
-        toast(`🎰 ${r.label} 당첨!`, "up"); buzz([30, 60, 30]);
+        toast(`${r.label} 당첨!`, "up"); buzz([30, 60, 30]);
         st.reload();
       }, 4200);
     } catch (err) {
@@ -111,7 +151,7 @@ export function RouletteCard() {
   const gradient = `conic-gradient(${prizes.map((_, i) => `${COLORS[i % COLORS.length]} ${i * slice}deg ${(i + 1) * slice}deg`).join(", ")})`;
   const won = result ?? prizes.find((p) => p.key === st.data!.prize)?.label;
   return (
-    <Card title="🎰 오늘의 출석 룰렛" right={<span className="text-xs text-muted">하루 1번</span>}>
+    <Card title="오늘의 출석 룰렛" right={<span className="text-xs text-muted">하루 1번</span>}>
       <div className="flex flex-col items-center gap-4">
         <div className="relative h-56 w-56">
           <div className="absolute left-1/2 top-[-6px] z-10 h-0 w-0 -translate-x-1/2 border-x-[10px] border-t-[18px] border-x-transparent border-t-white drop-shadow" aria-hidden />
@@ -159,18 +199,18 @@ export function PredictionCard({ assetId, price }: { assetId: number; price: num
     setBusy(true);
     try {
       await api("/api/predictions", { method: "POST", body: { asset_id: assetId, direction } });
-      toast(`🔮 ${direction === "up" ? "오른다" : "내린다"}에 걸었어요! ${p.data?.minutes ?? 30}분 뒤 결과`, direction === "up" ? "up" : "down"); buzz(20);
+      toast(`${direction === "up" ? "오른다" : "내린다"}에 걸었어요! ${p.data?.minutes ?? 30}분 뒤 결과`, direction === "up" ? "up" : "down"); buzz(20);
       p.reload();
     } catch (err) { toast(errText(err), "warn"); }
     finally { setBusy(false); }
   }
   return (
-    <Card title="🔮 주가 예측" right={p.data && p.data.streak > 0 ? <span className="text-sm font-bold text-orange-400">🔥 {p.data.streak}연승</span> : undefined}>
+    <Card title="주가 예측" right={p.data && p.data.streak > 0 ? <span className="text-sm font-bold text-orange-400">{p.data.streak}연승</span> : undefined}>
       {open ? (
         <div className="rounded-2xl bg-panel2 p-4 text-center">
           <div className="text-sm text-muted">₩{credits(open.start_price)}에서 <b className={open.direction === "up" ? "text-up" : "text-down"}>{open.direction === "up" ? "오른다 ▲" : "내린다 ▼"}</b></div>
           <div className="mt-1 text-2xl font-extrabold"><Countdown until={open.resolve_at} /></div>
-          <div className="text-xs text-muted">지금 ₩{credits(price)} · {price === open.start_price ? "그대로" : (price > open.start_price) === (open.direction === "up") ? "맞히는 중 👍" : "빗나가는 중 😬"}</div>
+          <div className="text-xs text-muted">지금 ₩{credits(price)} · {price === open.start_price ? "그대로" : (price > open.start_price) === (open.direction === "up") ? "맞히는 중 " : "빗나가는 중 "}</div>
         </div>
       ) : (
         <>
@@ -195,8 +235,8 @@ export function PredictionHistory() {
   if (!user || !p.data) return null;
   const d = p.data;
   return (
-    <Card title="🔮 내 주가 예측" right={<span className="text-sm text-muted">적중 {d.won} · 빗나감 {d.lost}{d.hit_rate !== null && ` · ${Math.round(d.hit_rate * 100)}%`}</span>}>
-      {d.streak > 0 && <p className="mb-2 text-sm font-bold text-orange-400">🔥 {d.streak}연승 중! 다음 적중 시 {credits(d.next_reward)} 크레딧</p>}
+    <Card title="내 주가 예측" right={<span className="text-sm text-muted">적중 {d.won} · 빗나감 {d.lost}{d.hit_rate !== null && ` · ${Math.round(d.hit_rate * 100)}%`}</span>}>
+      {d.streak > 0 && <p className="mb-2 text-sm font-bold text-orange-400">{d.streak}연승 중! 다음 적중 시 {credits(d.next_reward)} 크레딧</p>}
       {d.items.length === 0 ? <Empty>종목 화면에서 오를지 내릴지 맞혀 보세요</Empty> : (
         <ul className="divide-y divide-line">
           {d.items.slice(0, 10).map((x) => (

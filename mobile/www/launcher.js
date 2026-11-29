@@ -46,7 +46,8 @@
   }
 
   // window.__ytxNavigate exists only in the launcher tests (jsdom cannot navigate).
-  function go(url) { (window.__ytxNavigate || function (u) { window.location.href = u; })(url + "/"); }
+  // a fresh query string each launch, so the WebView never opens a page it cached before a deploy
+  function go(url) { (window.__ytxNavigate || function (u) { window.location.href = u; })(url + "/?launch=" + Date.now()); }
 
   function showSetup(message) {
     auto.hidden = true;

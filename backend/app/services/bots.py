@@ -90,13 +90,17 @@ PERSONAS: list[Persona] = [
     *[Persona(n, "newbie", 8_000_000, 0.3) for n in ("주린이_첫투자", "주린이_뉴스보고", "주린이_친구따라", "주린이_영상보고")],
     *[Persona(n, "profit", 30_000_000, 0.3) for n in ("익절_수익실현", "익절_반익절", "익절_목표가")],
     *[Persona(n, "noise", 25_000_000, 0.3) for n in ("개미_출근길", "개미_주말", "개미_야근")],
+    # 거부: individuals worth 100억+ who move in rarely but in size, on long views of their own
+    Persona("거부_건물주", "tycoon", 10_000_000_000, 0.3),
+    Persona("거부_코인부자", "tycoon", 15_000_000_000, 0.3),
+    Persona("거부_재벌3세", "tycoon", 30_000_000_000, 0.3),
 ]
 CROWD_KINDS = ("scalper", "breakout", "fomo", "panic", "dip_buyer", "swing", "quant", "fandom", "newbie", "profit")
 # Who counts as whom in the investor-flow (수급) table.
 FLOW_GROUP = {"noise": "개인", "momentum": "개인", "contrarian": "개인", "institution": "기관", "buffett": "기관",
               "munger": "기관", "goldman": "기관", "foreign": "외국인", "whale": "세력",
               "scalper": "개인", "breakout": "개인", "fomo": "개인", "panic": "개인", "dip_buyer": "개인",
-              "swing": "개인", "fandom": "개인", "newbie": "개인", "profit": "개인", "quant": "기관"}
+              "swing": "개인", "fandom": "개인", "newbie": "개인", "profit": "개인", "quant": "기관", "tycoon": "개인"}
 BY_NAME = {p.username: p for p in PERSONAS}
 _centres: dict[int, int] = {}  # price at the last market-maker requote, per asset
 
@@ -448,7 +452,7 @@ def _decide(p: Persona, rng: random.Random, asset: MarketAsset, ctx: dict, held:
         if abs(gap) >= 0.006:  # arbitrage back toward fair value
             return ("sell" if gap > 0 else "buy"), rng.uniform(800_000, 3_000_000)
         return rng.choice(("buy", "sell")), rng.uniform(300_000, 1_000_000)  # two-sided flow
-    if p.kind in ("institution", "foreign") or p.kind in CROWD_KINDS:
+    if p.kind in ("institution", "foreign", "tycoon") or p.kind in CROWD_KINDS:
         return None  # these trade on the heartbeat (see desk_orders and crowd_orders)
     phase, strength = ctx["whale"]
     if phase is None:
@@ -603,7 +607,7 @@ def _desk_view(asset: MarketAsset, name: str, kind: str, now: datetime) -> float
         bot_league.credit(name, kind, d["strategy"], moved * (1 if d["bias"] >= 0 else -1) * min(1.0, abs(d["bias"]) * 2))
         d = None
     if d is None:
-        lo, hi = (30, 120) if kind == "institution" else (15, 90)
+        lo, hi = {"institution": (30, 120), "tycoon": (60, 300)}.get(kind, (15, 90))
         strategy = bot_league.pick(name, kind, _sysrand)
         bias = 0.8 * _signal(asset, strategy, now) + _sysrand.gauss(0, 0.25)
         d = {"bias": max(-1.0, min(1.0, bias)), "strategy": strategy, "price": max(1, asset.current_price),
@@ -621,7 +625,7 @@ def _minute_ago(asset_id: int, now: datetime) -> int | None:
 _allocated: set[tuple[int, int]] = set()
 _alloc_left = [0]  # starting blocks this tick may still hand out (see tape_tick)
 _sell_debt: dict[tuple[int, str], float] = {}  # sell value that found no shares, per (stock, kind)
-ALLOCATION_LEVELS = {"institution": 12, "foreign": 10, "quant": 6, "swing": 4, "breakout": 3, "dip_buyer": 3}
+ALLOCATION_LEVELS = {"tycoon": 40, "institution": 12, "foreign": 10, "quant": 6, "swing": 4, "breakout": 3, "dip_buyer": 3}
 
 
 def _allocation_shares(kind: str, asset: MarketAsset) -> int:
@@ -681,7 +685,8 @@ def desk_orders(asset: MarketAsset, rng: random.Random, now: datetime,
     out (they panic-sell with it), after which the whale buys back cheaper."""
     level = liquidity.order_level_value(asset)
     out: list[tuple] = []
-    for kind, p_act, mu in (("institution", 0.22, 0.3), ("foreign", 0.18, 0.5)):
+    # 거부: rarely, but a block several times a desk's size (mu 2.0 ≈ 7 levels)
+    for kind, p_act, mu in (("institution", 0.22, 0.3), ("foreign", 0.18, 0.5), ("tycoon", 0.03, 2.0)):
         if rng.random() < p_act:
             group = (crowd or {}).get(kind) or []
             desk = _pick(group, rng) if group else None
@@ -741,6 +746,37 @@ def _spoof(db: Session, asset: MarketAsset, whales: list[User], now: datetime) -
             m["shock"], m["shock_end"] = 0.15, end
 
 
+def _ipo_bid(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], rng: random.Random,
+             cash: dict[int, int]) -> int:
+    """공모 경매: bots put in bids around the 공모가 — mostly a little above it, sometimes well
+    above for a hot name (popular channels draw more), sometimes just under."""
+    if rng.random() > 0.5:
+        return 0
+    group = [b for k in ("noise", "institution", "foreign", "tycoon", "quant", "swing", "fomo") for b in crowd.get(k, [])]
+    if not group:
+        return 0
+    bot = _pick(group, rng)
+    kind = BY_NAME[bot.username].kind
+    floor = asset.reference_price
+    lo, hi = krx.limits(floor, get_settings().limit_band_bps)
+    price = krx.floor_tick(int(floor * (1 + rng.gauss(0.04, 0.06))))
+    price = min(max(price, lo), hi)
+    qty = int(liquidity.order_level_value(asset) * (6 if kind in ("institution", "foreign", "tycoon") else 1.5)
+              * rng.lognormvariate(0, 0.6) // max(1, price))
+    qty = min(qty, max(0, cash.get(bot.id, 0) // (price * 2)), get_settings().max_order_quantity)
+    if qty <= 0:
+        return 0
+    try:
+        with db.begin_nested():
+            place_order(db, bot, OrderRequest(asset.id, "buy", "limit", qty, price, f"bot:ipo:{uuid.uuid4().hex}"))
+        db.commit()
+    except AppError:
+        db.rollback()
+        return 0
+    cash[bot.id] = cash.get(bot.id, 0) - qty * price
+    return 1
+
+
 def _tape_asset(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], rng: random.Random, now: datetime,
                 held: dict[tuple[int, int], int], cash: dict[int, int], max_orders: int = 3) -> int:
     """This tick's orders on one asset — retail flow plus 기관/외국인/세력 desks; returns how
@@ -756,6 +792,8 @@ def _tape_asset(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], r
                 krx.end_vi(db, locked, now)
             db.commit()
             _maybe_requote(db, locked, now, True, True, steps=0)
+        elif asset.vi_kind == "ipo":
+            return _ipo_bid(db, asset, crowd, rng, cash)
         return 0
     _spoof(db, asset, crowd.get("whale", []), now)
     if _alloc_left[0] > 0:  # one starting block per tick in all: each costs two full orders
@@ -881,7 +919,7 @@ def tape_tick(db: Session, hot: list[int], now: datetime | None = None, rng: ran
     k = min(len(others), max(1, get_settings().bot_tape_rotation))
     turn = [others[(_tape_cursor + j) % len(others)] for j in range(k)] if others else []
     _tape_cursor = (_tape_cursor + k) % max(1, len(others))
-    kinds = ("noise", "institution", "foreign", "whale", *CROWD_KINDS)
+    kinds = ("noise", "institution", "foreign", "whale", "tycoon", *CROWD_KINDS)
     crowd: dict[str, list[User]] = {k: [] for k in kinds}
     for u in db.execute(select(User).where(User.normalized_username.in_(
             [p.username.lower() for p in PERSONAS if p.kind in kinds]))).scalars():

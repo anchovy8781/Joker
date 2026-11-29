@@ -214,6 +214,17 @@ def orderbook(asset_id: int, depth: int = Query(default=10, ge=1, le=50), db: Se
     return OrderBookOut(asset_id=asset_id, bids=side("buy", True), asks=side("sell", False))
 
 
+@router.get("/assets/{asset_id}/auction")
+def auction(asset_id: int, db: Session = Depends(get_db)):
+    """공모 경매 / VI call auction in progress: where it would clear right now."""
+    from app.services import krx
+
+    a, _ = _get_asset(db, asset_id)
+    if a.vi_until is None:
+        return {"kind": None}
+    return krx.indicative(db, a)
+
+
 @router.get("/assets/{asset_id}/flows")
 def flows(asset_id: int, days: int = Query(default=5, ge=1, le=20), db: Session = Depends(get_db)):
     """수급: net buying (shares and credits) by investor group per Korean trading day.
@@ -445,6 +456,11 @@ def leaderboard(limit: int = Query(default=50, ge=1, le=200), db: Session = Depe
         "ORDER BY a.cash_balance + COALESCE(SUM(p.quantity * m.current_price), 0) DESC, u.id ASC "
         "LIMIT :l"
     ), {"l": limit}).all()
+    from app.services import products
+
+    ids = dict(db.execute(text("SELECT COALESCE(nickname, username), id FROM users WHERE role = 'user'")).all())
+    extra = products.holdings_value(db, [ids[u] for u, _, _ in rows if u in ids])
+    rows = sorted([(u, c, int(pv) + extra.get(ids.get(u), 0)) for u, c, pv in rows], key=lambda r: -(r[1] + r[2]))
     return [
         LeaderboardRow(rank=i + 1, username=u, cash_balance=c, positions_value=int(pv),
                        total_equity=c + int(pv), return_pct=round((c + int(pv)) / grant * 100 - 100, 4),

@@ -59,6 +59,10 @@ class Settings(BaseSettings):
     vi_static_bps: int = 1000  # 정적 VI: ±10% from today's reference (or the last VI price)
     vi_dynamic_bps: int = 300  # 동적 VI: ±3% from about a minute earlier
     vi_seconds: int = 120
+    # 공모 경매: a new listing opens with a call auction (services/krx.py) of this many minutes,
+    # the market maker offering ipo_offer_bps of the shares at the 공모가 (0 = trade at once)
+    ipo_auction_minutes: int = 30
+    ipo_offer_bps: int = 1000
     # Retention (services/retention.py): the free database holds 500 MB
     trade_retention_hours: int = 24  # bot-vs-bot trades older than this are archived
     bar_1m_retention_days: int = 7

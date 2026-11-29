@@ -79,3 +79,17 @@ def test_prediction_wins_pay_with_a_streak_and_losses_do_not(make_user, db, asse
     assert any(n["kind"] == "prediction" for n in u.get("/api/notifications").json())
     assert reconciliation.reconcile(db).status == "ok"
     assert db.get(Prediction, pid).end_price == a.current_price + 100
+
+
+def test_public_profile_with_theme_bio_and_badges(make_user, db):
+    u = make_user()
+    u.post("/api/me/nickname", json={"nickname": "프로필왕"})
+    assert u.post("/api/me/profile", json={"color": "neon"}).json()["error"]["code"] == "INVALID_COLOR"
+    r = u.post("/api/me/profile", json={"color": "violet", "bio": "  장기   투자자  "})
+    assert r.json() == {"profile_color": "violet", "bio": "장기 투자자"}
+    u.post("/api/fun/roulette/spin")
+    p = make_user().get("/api/profiles/프로필왕").json()
+    assert p["name"] == "프로필왕" and p["color"] == "violet" and p["bio"] == "장기 투자자"
+    assert p["return_pct"] >= -1 and p["tier"] and isinstance(p["badges"], list)
+    assert "cash" not in str(p).lower()  # nobody else's cash is shown
+    assert make_user().get("/api/profiles/없는사람").status_code == 404

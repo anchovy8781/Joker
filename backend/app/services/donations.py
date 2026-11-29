@@ -113,7 +113,7 @@ def _transfer(db: Session, sender: User, recipient: User, amount: int, message: 
                 request_id=request_id, metadata={"amount": amount, "donation_id": d.id,
                                                  "box_id": box.id if box else None})
     where = f" (기부함 '{box.title}')" if box else ""
-    notify(db, recipient.id, "donation_received", f"🎁 {sender.username}님이 기부했습니다{where}",
+    notify(db, recipient.id, "donation_received", f"{sender.username}님이 기부했습니다{where}",
            f"{amount:,} 크레딧" + (f" · \"{msg}\"" if msg else ""), "/donations")
     return d
 
@@ -171,7 +171,7 @@ def open_box(db: Session, owner: User, room: str, title: str, goal: int, request
             db.flush()
     except IntegrityError:
         raise AppError(409, "DONATION_BOX_DAILY_LIMIT", "기부함은 하루에 1번만 만들 수 있어요 (내일 다시 만들 수 있어요)")
-    chat.post_event(db, owner, room, "donation_box", box.id, f"🎁 기부함: {box.title} (목표 {goal:,})")
+    chat.post_event(db, owner, room, "donation_box", box.id, f"기부함: {box.title} (목표 {goal:,})")
     write_audit(db, "donation_box.open", actor_id=owner.id, target_type="donation_box", target_id=box.id,
                 request_id=request_id, metadata={"room": room, "goal": goal})
     return box
@@ -197,10 +197,10 @@ def give_to_box(db: Session, sender: User, box_id: int, amount: int, message: st
     box.raised += amount
     if box.raised >= box.goal:
         box.status = "closed"
-        notify(db, owner.id, "donation_box_full", "🎉 기부함 목표 달성", f"'{box.title}' {box.goal:,} 크레딧이 모였어요",
+        notify(db, owner.id, "donation_box_full", "기부함 목표 달성", f"'{box.title}' {box.goal:,} 크레딧이 모였어요",
                "/donations")
     chat.post_event(db, sender, box.room, "donation", d.id,
-                    f"💝 {owner.username}님의 기부함에 {amount:,} 기부" + (f" · {d.message}" if d.message else ""))
+                    f"{owner.username}님의 기부함에 {amount:,} 기부" + (f" · {d.message}" if d.message else ""))
     return d, box
 
 
@@ -230,7 +230,7 @@ def tip(db: Session, sender: User, room: str, recipient_username: str, amount: i
     recipient = _user(db, recipient_username)
     d = _transfer(db, sender, recipient, amount, message, request_id)
     chat.post_event(db, sender, room, "donation", d.id,
-                    f"💝 {recipient.username}님에게 {amount:,} 선물" + (f" · {d.message}" if d.message else ""))
+                    f"{recipient.username}님에게 {amount:,} 선물" + (f" · {d.message}" if d.message else ""))
     return d
 
 

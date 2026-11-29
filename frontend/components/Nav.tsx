@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Icon } from "@/components/Icon";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { useAuth } from "./AuthProvider";
@@ -9,18 +10,19 @@ import { NotificationBell } from "./NotificationBell";
 
 // Bottom tab bar on phones (thumb reach), top links on desktop.
 const TABS = [
-  { href: "/", label: "홈", icon: "🏠" },
-  { href: "/assets", label: "종목", icon: "📈" },
-  { href: "/rankings", label: "순위", icon: "🏆" },
-  { href: "/chat", label: "채팅", icon: "💬" },
-  { href: "/portfolio", label: "내 자산", icon: "💼" },
+  { href: "/", label: "홈", icon: "home" },
+  { href: "/assets", label: "종목", icon: "chart" },
+  { href: "/rankings", label: "순위", icon: "trophy" },
+  { href: "/chat", label: "채팅", icon: "chat" },
+  { href: "/portfolio", label: "내 자산", icon: "wallet" },
 ];
 const MORE = [
-  { href: "/missions", label: "미션", icon: "🎯" },
-  { href: "/donations", label: "기부함", icon: "🎁" },
-  { href: "/listings", label: "상장 요청", icon: "📝" },
-  { href: "/leaderboard", label: "자산 랭킹", icon: "👑" },
-  { href: "/status", label: "시스템 상태", icon: "🩺" },
+  { href: "/products", label: "금융상품", icon: "coin" },
+  { href: "/missions", label: "미션", icon: "target" },
+  { href: "/donations", label: "기부함", icon: "gift" },
+  { href: "/listings", label: "상장 요청", icon: "edit" },
+  { href: "/leaderboard", label: "자산 랭킹", icon: "crown" },
+  { href: "/status", label: "시스템 상태", icon: "pulse" },
 ];
 
 export function Nav() {
@@ -28,7 +30,8 @@ export function Nav() {
   const path = usePathname();
   const router = useRouter();
   const [more, setMore] = useState(false);
-  const extra = user?.role === "admin" ? [...MORE, { href: "/admin", label: "관리자", icon: "🛡" }] : MORE;
+  const mine = user ? [{ href: `/u/${encodeURIComponent(user.nickname || user.username)}`, label: "내 프로필", icon: "user" }] : [];
+  const extra = [...mine, ...MORE, ...(user?.role === "admin" ? [{ href: "/admin", label: "관리자", icon: "shield" }] : [])];
   const active = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
 
   return (
@@ -62,7 +65,7 @@ export function Nav() {
               </>
             )}
             <button className="shrink-0 rounded-xl px-2.5 py-1.5 text-lg text-muted lg:hidden" onClick={() => setMore(true)}
-              aria-label="더보기 메뉴" aria-expanded={more}>☰</button>
+              aria-label="더보기 메뉴" aria-expanded={more}><Icon name="menu" /></button>
           </div>
         </div>
       </nav>
@@ -74,7 +77,7 @@ export function Nav() {
             <Link key={t.href} href={t.href}
               className={`flex flex-col items-center gap-1 pb-2 pt-2.5 text-[11px] font-semibold ${active(t.href) ? "text-text" : "text-muted"}`}
               aria-current={active(t.href) ? "page" : undefined}>
-              <span className={`text-xl leading-none ${active(t.href) ? "" : "opacity-50 grayscale"}`} aria-hidden>{t.icon}</span>
+              <Icon name={t.icon} className={`h-6 w-6 ${active(t.href) ? "" : "opacity-60"}`} />
               {t.label}
             </Link>
           ))}
@@ -91,7 +94,7 @@ export function Nav() {
               {extra.map((l) => (
                 <Link key={l.href} href={l.href} onClick={() => setMore(false)}
                   className="flex flex-col items-center gap-1.5 rounded-2xl bg-panel2 py-4 text-sm font-semibold">
-                  <span className="text-xl" aria-hidden>{l.icon}</span>{l.label}
+                  <Icon name={l.icon} className="h-6 w-6 text-muted" />{l.label}
                 </Link>
               ))}
             </div>

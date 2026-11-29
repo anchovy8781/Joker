@@ -34,7 +34,7 @@ export function AssetTable({ assets, compactMode = false }: { assets: Asset[]; c
               <td className="num"><Change percent={a.change_pct} /></td>
               {!compactMode && <td className="num hidden sm:table-cell">{compact(a.market_cap)}</td>}
               {!compactMode && <td className="num hidden sm:table-cell">{compact(a.turnover_24h)}</td>}
-              {!compactMode && <td className="num">{a.popularity_score ?? "—"}{a.fee_bps > 20 && <span title="할증 수수료" aria-label="할증 수수료"> 🔥</span>}</td>}
+              {!compactMode && <td className="num">{a.popularity_score ?? "—"}{a.fee_bps > 20 && <span title="할증 수수료" className="ml-1 rounded bg-orange-500/15 px-1 text-[10px] font-bold text-orange-300">할증</span>}</td>}
               {!compactMode && <td className="hidden md:table-cell"><TradingBadge status={a.trading_status} reason={a.halt_reason} /></td>}
               {!compactMode && <td className="hidden md:table-cell"><FreshnessBadge f={a.freshness} /></td>}
             </tr>

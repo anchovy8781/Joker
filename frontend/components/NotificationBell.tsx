@@ -1,14 +1,14 @@
 "use client";
 
 import Link from "next/link";
+import { Icon } from "@/components/Icon";
 import { useEffect, useRef, useState } from "react";
 import { api, type Notification } from "@/lib/api";
 import { timeAgo } from "@/lib/format";
 import { useApi } from "@/lib/hooks";
 
 const ICON: Record<string, string> = {
-  order_filled: "✅", asset_halted: "⏸", new_video: "🎬", listing_approved: "🎉", listing_rejected: "✕",
-  mission_reward: "🎁",
+  order_filled: "✓", asset_halted: "Ⅱ", listing_rejected: "✕",
 };
 
 export function NotificationBell() {
@@ -39,7 +39,7 @@ export function NotificationBell() {
     <div className="sm:relative" ref={ref}>
       <button className="relative shrink-0 rounded-xl px-2.5 py-1.5 text-lg hover:bg-panel2"
         onClick={() => setOpen(!open)} aria-label={`알림 ${unread}개 읽지 않음`} aria-expanded={open}>
-        🔔
+        <Icon name="bell" />
         {unread > 0 && (
           <span className="absolute -right-0.5 -top-0.5 min-w-[18px] rounded-full bg-red-600 px-1 text-center text-[11px] font-bold leading-[18px] text-white">
             {unread > 99 ? "99+" : unread}

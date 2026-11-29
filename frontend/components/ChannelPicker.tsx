@@ -78,7 +78,7 @@ export function ChannelPicker({ onPicked, placeholder = "채널 이름 또는 @�
     <div className="space-y-2">
       <input className="input font-sans text-base" value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder}
         aria-label="채널 검색" autoCapitalize="off" autoCorrect="off" />
-      {(searching || loadingPick) && <p className="text-sm text-muted">🔎 {loadingPick ? "채널 정보를 불러오는 중…" : "찾는 중…"}</p>}
+      {(searching || loadingPick) && <p className="text-sm text-muted">{loadingPick ? "채널 정보를 불러오는 중…" : "찾는 중…"}</p>}
       {err && <p role="alert" className="text-sm text-amber-300">⚠ {err}</p>}
       {hits && hits.length === 0 && !searching && !err && <p className="text-sm text-muted">검색 결과가 없어요. 다른 이름이나 @핸들로 찾아보세요.</p>}
       {hits && hits.length === 0 && !searching && !loadingPick && /^@?[\w.\-]{3,30}$/u.test(q.trim()) && (

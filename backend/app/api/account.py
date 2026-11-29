@@ -42,7 +42,9 @@ def _positions(db: Session, user_id: int) -> list[PositionOut]:
 def account(user: User = Depends(require_user), db: Session = Depends(get_db)):
     acct = db.get(Account, user.id)
     positions = _positions(db, user.id)
-    pv = sum(p.market_value for p in positions)
+    from app.services import products
+
+    pv = sum(p.market_value for p in positions) + products.holdings_value(db, [user.id]).get(user.id, 0)
     from app.services.progress import progress
 
     return AccountOut(

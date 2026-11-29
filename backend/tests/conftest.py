@@ -6,6 +6,7 @@ os.environ.setdefault(
     os.environ.get("YEX_TEST_DATABASE_URL", "postgresql+psycopg://yex:yex_dev_password@localhost:5432/yex_test"),
 )
 os.environ["YEX_ENV"] = "test"
+os.environ.setdefault("YEX_IPO_AUCTION_MINUTES", "0")  # listings trade at once unless a test opens an auction
 os.environ["YEX_COOKIE_SECURE"] = "false"
 os.environ["YEX_YOUTUBE_API_KEY"] = ""
 os.environ["YEX_RL_REGISTER_PER_IP"] = "[1000, 3600]"

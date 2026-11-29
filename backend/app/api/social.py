@@ -11,7 +11,7 @@ from app.models import AutoOrder, Notification, User
 from app.schemas import (
     AutoOrderIn, BoxGiveIn, BoxOpenIn, ChatIn, DonationIn, ListingRequestIn, MarkReadIn, PriceAlertIn, TipIn,
 )
-from app.security import require_user, utcnow
+from app.security import optional_user, require_user, utcnow
 from app.services import alerts, auto_orders, chat, donations, listing_requests, market_hours, missions
 from app.services.youtube import get_api_provider
 
@@ -314,3 +314,43 @@ def market_news(limit: int = Query(default=30, ge=1, le=60), db: Session = Depen
     from app.services import fun
 
     return fun.news(db, limit)
+
+
+# ---------------------------------------------------------------- 금융상품 (services/products.py)
+@router.get("/products")
+def list_products(user: User | None = Depends(optional_user), db: Session = Depends(get_db)):
+    from app.services import products
+
+    out = products.listing(db, user)
+    db.commit()  # a product may have just launched
+    return out
+
+
+@router.post("/products/{product_id}/trade")
+def trade_product(product_id: int, body: dict, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from app.services import products
+
+    uid = user.id
+    try:
+        units = int((body or {}).get("units"))
+    except (TypeError, ValueError):
+        raise AppError(422, "INVALID_ORDER", "수량을 입력해 주세요")
+    side = str((body or {}).get("side"))
+    return run_in_transaction(db, lambda s: products.trade(s, s.get(User, uid), product_id, side, units))
+
+
+# ---------------------------------------------------------------- 프로필
+@router.get("/profiles/{name}")
+def get_profile(name: str, db: Session = Depends(get_db)):
+    from app.services import fun
+
+    return fun.profile(db, name)
+
+
+@router.post("/me/profile")
+def update_my_profile(body: dict, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    from app.services import fun
+
+    uid = user.id
+    return run_in_transaction(db, lambda s: fun.update_profile(s, s.get(User, uid), (body or {}).get("color"),
+                                                               (body or {}).get("bio")))

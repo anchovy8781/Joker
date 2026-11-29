@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useAuth } from "@/components/AuthProvider";
 import { TierBadge } from "@/components/TierBadge";
 import { Change, Empty, ErrorBox } from "@/components/ui";
@@ -28,9 +29,9 @@ export default function Leaderboard() {
         <ol className="space-y-2">
           {data.map((r) => (
             <li key={r.username} className={`flex items-center gap-3 rounded-3xl px-4 py-3 ${r.username === (user?.nickname || user?.username) ? "bg-panel2" : "bg-panel"}`}>
-              <span className="w-8 text-center text-lg font-bold">{r.rank <= 3 ? ["🥇", "🥈", "🥉"][r.rank - 1] : r.rank}</span>
+              <span className={`w-8 text-center text-lg font-extrabold ${r.rank === 1 ? "text-yellow-400" : r.rank === 2 ? "text-slate-300" : r.rank === 3 ? "text-amber-600" : "text-muted"}`}>{r.rank}</span>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 truncate font-bold">{r.username} <TierBadge tier={r.tier} /></div>
+                <Link href={`/u/${encodeURIComponent(r.username)}`} className="flex items-center gap-1.5 truncate font-bold">{r.username} <TierBadge tier={r.tier} /></Link>
                 <div className="text-xs text-muted">현금 {compact(r.cash_balance)} · 주식 {compact(r.positions_value)}</div>
               </div>
               <div className="text-right">

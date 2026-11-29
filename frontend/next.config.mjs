@@ -35,7 +35,15 @@ const nextConfig = {
     return [{ source: "/api/:path*", destination: `${BACKEND_URL}/api/:path*` }];
   },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      // Pages must never be served from a cache after a deploy (the phone app's WebView kept old
+      // screens for days): always revalidate the HTML. Hashed /_next/static files stay cacheable.
+      {
+        source: "/((?!_next/static|_next/image|icon.svg|manifest.webmanifest).*)",
+        headers: [{ key: "Cache-Control", value: "no-cache, no-store, must-revalidate" }],
+      },
+    ];
   },
 };
 

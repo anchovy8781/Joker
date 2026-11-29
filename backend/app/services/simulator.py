@@ -23,6 +23,7 @@ _stop = threading.Event()
 _last_persona_round = float("-inf")  # the first round runs right away (monotonic time can be small after a boot)
 _last_retention = time.monotonic()  # first pass a while after start (startup runs its own rescue)
 _last_predictions = float("-inf")
+_last_products = float("-inf")
 
 # Live numbers for the status page: is the simulator running here, how long ticks take and
 # how many bot orders went through in the last minute.
@@ -42,7 +43,7 @@ def snapshot() -> dict:
 def _round() -> None:
     """Every few seconds: the price heartbeat. Every bot_persona_interval_seconds: a full
     round where the big personas (whales, value investors, momentum...) make decisions."""
-    global _last_persona_round, _last_retention, _last_predictions
+    global _last_persona_round, _last_retention, _last_predictions, _last_products
     from app import fastpath
     from app.services import bots, runtime_settings
 
@@ -59,6 +60,12 @@ def _round() -> None:
             from app.services import fun
 
             fun.resolve_due(db)
+            db.commit()
+        if time.monotonic() - _last_products >= 300:  # launch 금융상품 whose criteria are now met
+            _last_products = time.monotonic()
+            from app.services import products
+
+            products.ensure_products(db)
             db.commit()
         if time.monotonic() - _last_retention >= 900:  # keep the free database small (retention.py)
             _last_retention = time.monotonic()

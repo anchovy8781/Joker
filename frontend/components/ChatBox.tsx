@@ -22,11 +22,11 @@ function Progress({ box }: { box: DonationBoxInfo }) {
 
 /** Donation box card shown inline in the chat (and pinned while it is open). */
 function BoxCard({ box, me, onGive }: { box: DonationBoxInfo; me?: string; onGive: (box: DonationBoxInfo) => void }) {
-  const label = box.state === "open" ? null : box.raised >= box.goal ? "🎉 목표 달성" : box.state === "expired" ? "기간 종료" : "마감";
+  const label = box.state === "open" ? null : box.raised >= box.goal ? "목표 달성" : box.state === "expired" ? "기간 종료" : "마감";
   return (
     <div className="w-full max-w-sm rounded-2xl border border-up/30 bg-up/5 p-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-bold text-up">🎁 기부함</span>
+        <span className="text-xs font-bold text-up">기부함</span>
         <span className="text-xs text-muted">{box.owner}</span>
       </div>
       <div className="mt-1 text-[15px] font-bold">{box.title}</div>
@@ -121,7 +121,7 @@ export function ChatBox({ room, height = "h-[55vh]" }: { room: string; height?: 
           {openBoxes.map((b) => (
             <button key={b.id} onClick={() => b.owner !== user?.username && setSheet({ kind: "give", box: b })}
               className="w-56 shrink-0 rounded-2xl bg-up/10 px-3 py-2 text-left">
-              <div className="truncate text-sm font-bold">🎁 {b.title}</div>
+              <div className="truncate text-sm font-bold">{b.title}</div>
               <div className="truncate text-xs text-muted">{b.owner} · ₩{credits(b.raised)} / ₩{credits(b.goal)}</div>
             </button>
           ))}
@@ -137,7 +137,7 @@ export function ChatBox({ room, height = "h-[55vh]" }: { room: string; height?: 
           if (m.kind === "donation") {
             return (
               <div key={m.id} className="flex justify-center">
-                <span className="rounded-full bg-up/10 px-3 py-1.5 text-center text-sm text-text"><b>{m.username}</b> {m.body.replace(/^💝\s*/, "💝 ")}</span>
+                <span className="rounded-full bg-up/10 px-3 py-1.5 text-center text-sm text-text"><b>{m.username}</b> {m.body.replace(/^\s*/, "")}</span>
               </div>
             );
           }
@@ -159,7 +159,7 @@ export function ChatBox({ room, height = "h-[55vh]" }: { room: string; height?: 
       {sheet && user && (
         <div className="mt-3 space-y-2 rounded-2xl bg-panel2 p-3" role="dialog" aria-label="기부">
           <div className="flex items-center justify-between">
-            <b className="text-sm">{sheet.kind === "open" ? "🎁 기부함 만들기" : sheet.kind === "give" ? `🎁 '${sheet.box.title}'에 기부` : "💝 선물하기"}</b>
+            <b className="text-sm">{sheet.kind === "open" ? "기부함 만들기" : sheet.kind === "give" ? `'${sheet.box.title}'에 기부` : "선물하기"}</b>
             <button className="text-sm text-muted" onClick={() => setSheet(null)} aria-label="닫기">✕</button>
           </div>
           {sheet.kind === "open" ? (
@@ -180,8 +180,8 @@ export function ChatBox({ room, height = "h-[55vh]" }: { room: string; height?: 
           <button className="btn-primary w-full py-2.5" disabled={sending || amt <= 0 || (sheet.kind === "open" && title.trim().length < 2) || (sheet.kind === "tip" && !tipTo.trim())}
             onClick={() => {
               if (sheet.kind === "open") call(() => api(`/api/chat/${room}/boxes`, { method: "POST", body: { title, goal: amt } }), "기부함을 열었어요");
-              else if (sheet.kind === "give") call(() => api(`/api/donation-boxes/${sheet.box.id}/give`, { method: "POST", body: { amount: amt, message: note || null } }), "기부했어요 💝");
-              else call(() => api(`/api/chat/${room}/tip`, { method: "POST", body: { to: tipTo.trim(), amount: amt, message: note || null } }), "선물했어요 💝");
+              else if (sheet.kind === "give") call(() => api(`/api/donation-boxes/${sheet.box.id}/give`, { method: "POST", body: { amount: amt, message: note || null } }), "기부했어요 ");
+              else call(() => api(`/api/chat/${room}/tip`, { method: "POST", body: { to: tipTo.trim(), amount: amt, message: note || null } }), "선물했어요 ");
             }}>
             {sending ? "처리 중…" : sheet.kind === "open" ? `₩${credits(amt)} 목표로 열기` : `₩${credits(amt)} 보내기`}
           </button>
@@ -201,8 +201,8 @@ export function ChatBox({ room, height = "h-[55vh]" }: { room: string; height?: 
       ) : <p className="mt-3 text-center text-sm text-muted">채팅에 참여하려면 로그인하세요.</p>}
       {user && !sheet && (
         <div className="mt-2 flex gap-2 text-xs">
-          <button className="chip px-3 py-1.5 text-xs" onClick={() => setSheet({ kind: "open" })}>🎁 기부함 만들기</button>
-          <button className="chip px-3 py-1.5 text-xs" onClick={() => { setTipTo(""); setSheet({ kind: "tip", to: "" }); }}>💝 선물하기</button>
+          <button className="chip px-3 py-1.5 text-xs" onClick={() => setSheet({ kind: "open" })}>기부함 만들기</button>
+          <button className="chip px-3 py-1.5 text-xs" onClick={() => { setTipTo(""); setSheet({ kind: "tip", to: "" }); }}>선물하기</button>
         </div>
       )}
       {error && <p role="alert" className="mt-2 text-sm text-red-300">⚠ {error}</p>}

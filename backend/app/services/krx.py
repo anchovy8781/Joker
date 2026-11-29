@@ -158,6 +158,8 @@ def end_vi(db: Session, asset: MarketAsset, now: datetime) -> dict:
         (Order.status.in_(RESTING)) | ((Order.status == "scheduled") & (Order.status_reason == VI_REASON)))
         .order_by(Order.id).with_for_update().execution_options(populate_existing=True)).scalars())
     lo, hi = limits(asset.reference_price, s.limit_band_bps)
+    bids = [(o.user_id, o.quantity, o.remaining_quantity) for o in book
+            if o.side == "buy" and o.status == "scheduled"]  # what came in during the auction
     buys = sorted([o for o in book if o.side == "buy"], key=lambda o: (-_effective(o), o.id))
     sells = sorted([o for o in book if o.side == "sell"], key=lambda o: (_effective(o), o.id))
     price, volume = clearing_price(buys, sells, asset.current_price)
@@ -184,10 +186,54 @@ def end_vi(db: Session, asset: MarketAsset, now: datetime) -> dict:
                 o.status = "partially_filled"
     asset.vi_base = asset.current_price
     db.flush()
+    if kind == "ipo":
+        _ipo_result(db, asset, price, traded, bids, book, now)
     # Leftover auction orders join the continuous book (and match if they still cross it).
     for oid in [o.id for o in book if o.status == "scheduled"]:
         activate_scheduled(db, oid)
     return {"kind": kind, "price": price, "volume": traded}
+
+
+def _ipo_result(db: Session, asset: MarketAsset, price: int, traded: int, bids: list, book: list, now: datetime) -> None:
+    """공모 경매 결과: a news item, and each bidding player hears how it went."""
+    from app.models import User
+    from app.services.collector import _add_event
+    from app.services.notify import notify
+
+    demand = sum(q for _, q, _ in bids)
+    offer = sum(o.quantity for o in book if o.side == "sell" and o.limit_price == asset.reference_price)
+    details = {"price": price, "floor": asset.reference_price, "volume": traded, "demand": demand,
+               "offer": offer, "competition": round(demand / offer, 2) if offer else None}
+    from app.models import Channel
+
+    _add_event(db, asset.id, "ipo_result", 0.0, db.get(Channel, asset.channel_id).data_source, now, 3,
+               f"ipo:{asset.id}", details)
+    people = {u.id for u in db.execute(select(User).where(User.id.in_({uid for uid, _, _ in bids}),
+                                                          User.role == "user")).scalars()}
+    for uid in people:
+        got = sum(q - rem for u, q, rem in bids if u == uid)
+        notify(db, uid, "ipo_result", f"{asset.symbol} 공모 경매 결과",
+               f"확정 공모가 {price:,} · " + (f"{got:,}주 배정" if got else "이번엔 배정받지 못했어요"),
+               f"/assets/{asset.id}")
+
+
+def indicative(db: Session, asset: MarketAsset) -> dict:
+    """During a call auction: the price and volume it would clear at right now."""
+    from app.services.orders import RESTING
+
+    book = list(db.execute(select(Order).where(
+        Order.asset_id == asset.id,
+        (Order.status.in_(RESTING)) | ((Order.status == "scheduled") & (Order.status_reason == VI_REASON)))).scalars())
+    buys = [o for o in book if o.side == "buy"]
+    sells = [o for o in book if o.side == "sell"]
+    price, volume = clearing_price(buys, sells, asset.current_price)
+    bids = [o for o in buys if o.status == "scheduled"]
+    offer = sum(o.remaining_quantity for o in sells if o.limit_price == asset.reference_price)
+    demand = sum(o.remaining_quantity for o in bids)
+    return {"kind": asset.vi_kind, "until": asset.vi_until, "floor": asset.reference_price,
+            "price": price if volume else asset.reference_price, "volume": volume, "offer": offer,
+            "demand": demand, "bidders": len({o.user_id for o in bids}),
+            "competition": round(demand / offer, 2) if offer else None}
 
 
 def settle_due(db: Session, now: datetime) -> int:

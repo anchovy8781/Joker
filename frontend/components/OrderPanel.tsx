@@ -145,7 +145,7 @@ export function OrderPanel({ asset, availableCash, availableShares, pickedPrice,
         </>}
         <p className="pt-1 text-xs">실제 체결가와 수수료는 서버가 계산합니다. {type === "market" && "시장가는 기준가 ±5% 범위에서만 체결되고 잔량은 취소됩니다."}
           {surcharge && side === "sell" && " 할증 종목을 손실 매도하면 매도 수수료가 면제됩니다."}</p>
-        {inVi && <p className="pt-1 text-xs text-amber-500">⚡ 변동성완화장치(VI) 발동 — 2분간 주문을 모아 한 가격(단일가)으로 체결합니다.</p>}
+        {inVi && <p className="pt-1 text-xs text-amber-500">변동성완화장치(VI) 발동 — 2분간 주문을 모아 한 가격(단일가)으로 체결합니다.</p>}
         {!marketOpen && <p className="pt-1 text-xs text-amber-300">◐ 장마감 중 — 예약 주문으로 접수되어 다음 장 시작 시 접수 순서대로 제출됩니다.</p>}
       </div>
       {!loggedIn ? (

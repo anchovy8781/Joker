@@ -21,7 +21,7 @@ export default function Missions() {
     setMsg(null);
     try {
       const r = await api<{ reward: number }>(`/api/missions/${code}/claim`, { method: "POST" });
-      setMsg(`🎁 ${credits(r.reward)} 크레딧을 받았습니다!`);
+      setMsg(`${credits(r.reward)} 크레딧을 받았습니다!`);
       reload();
     } catch (e) {
       setMsg(e instanceof ApiError ? `⚠ ${e.message}` : "실패");
@@ -43,7 +43,7 @@ export default function Missions() {
       {claimableNow.length > 0 && (
         <button className="btn-primary w-full py-3 text-base" disabled={busy !== null}
           onClick={async () => { for (const m of claimableNow) await claim(m.code); }}>
-          🎁 받을 수 있는 보상 {claimableNow.length}개 · {credits(claimableNow.reduce((s, m) => s + m.reward, 0))} 모두 받기
+          받을 수 있는 보상 {claimableNow.length}개 · {credits(claimableNow.reduce((s, m) => s + m.reward, 0))} 모두 받기
         </button>
       )}
       {msg && <div role="status" className="rounded-xl border border-line bg-panel2 px-3 py-2 text-sm">{msg}</div>}
@@ -54,7 +54,7 @@ export default function Missions() {
               {list.map((m) => (
                 <li key={m.code} className="flex items-center gap-3 rounded-xl bg-panel2 p-3">
                   <div className="min-w-0 flex-1">
-                    <div className="font-semibold">{m.claimed ? "✅ " : ""}{m.title}</div>
+                    <div className="font-semibold">{m.title}</div>
                     <div className="text-xs text-muted">{m.description}</div>
                     <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line" role="progressbar"
                       aria-valuemin={0} aria-valuemax={m.target} aria-valuenow={m.progress}>
