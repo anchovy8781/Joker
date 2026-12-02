@@ -548,6 +548,26 @@ def emergency(asset_id: int, action: Literal["cancel-orders", "requote", "price"
     return out
 
 
+@router.post("/books/regenerate", status_code=202)
+def regenerate_books(request: Request, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """일괄 호가 재생성: rebuild every stock's book in the background (one stock at a time, so the small
+    server is never starved). Returns at once; the books come back within a minute or two."""
+    import threading
+
+    from app.db import session_factory
+
+    write_audit(db, "books.regenerate_all", actor_id=admin.id, request_id=_rid(request))
+    db.commit()
+
+    def work():
+        with session_factory()() as s:
+            listing.regenerate_all_books(s)
+        fastpath.clear_responses()
+
+    threading.Thread(target=work, daemon=True, name="regen-books").start()
+    return {"started": True, "unhealthy": len(listing.unhealthy_books(db))}
+
+
 @router.get("/emergency")
 def emergency_overview(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     """The 비상 screen: every stock with what is wrong with it (if anything), and the delisted ones."""

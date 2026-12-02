@@ -7,6 +7,7 @@ from those sales — so it never creates credits and never produces fills withou
 genuine counterparty.
 """
 
+import logging
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -582,21 +583,55 @@ def clear_ipo_walls(db: Session) -> int:
     return len(rows)
 
 
+_UNHEALTHY_SQL = (
+    "SELECT a.id FROM market_assets a JOIN channels c ON c.id = a.channel_id "
+    "LEFT JOIN LATERAL (SELECT max(limit_price) FILTER (WHERE side = 'buy') AS bid, "
+    "  min(limit_price) FILTER (WHERE side = 'sell') AS ask, "
+    "  count(*) FILTER (WHERE side = 'buy') AS nb, count(*) FILTER (WHERE side = 'sell') AS ns "
+    "  FROM orders o WHERE o.asset_id = a.id AND o.status IN ('open', 'partially_filled')) b ON true "
+    "WHERE c.listing_status = 'listed' AND a.trading_status = 'active' AND a.vi_until IS NULL AND ("
+    "  b.nb = 0 OR b.ns = 0 "  # one side of the book is missing
+    "  OR b.bid >= b.ask "  # crossed / locked book
+    "  OR b.nb < :thin OR b.ns < :thin "  # ladder eaten down to a few orders
+    "  OR b.ask > a.current_price * 1.15 OR b.bid < a.current_price * 0.85) "  # quotes far from the price
+    "ORDER BY a.id")
+
+
+def unhealthy_books(db: Session, limit: int | None = None) -> list[int]:
+    ids = db.execute(text(_UNHEALTHY_SQL), {"thin": max(2, get_settings().mm_levels // 2)}).scalars().all()
+    return list(ids[:limit] if limit else ids)
+
+
 def heal_books(db: Session) -> int:
-    """Requote every stock whose book has lost one side of the market maker's quotes (no bids or no
-    asks, for whatever reason: a failed requote, a restart, a ladder eaten by a burst of orders).
+    """Requote stocks whose book is broken: a side is missing, the book is crossed, the ladder has
+    thinned out or sits far from the price (a failed requote, a restart, a burst of orders).
     Runs from the simulator every 30 seconds while the market is open."""
-    rows = db.execute(text(
-        "SELECT a.id FROM market_assets a JOIN channels c ON c.id = a.channel_id "
-        "WHERE c.listing_status = 'listed' AND a.trading_status = 'active' AND a.vi_until IS NULL AND ("
-        "  NOT EXISTS (SELECT 1 FROM orders o WHERE o.asset_id = a.id AND o.side = 'buy' "
-        "              AND o.status IN ('open', 'partially_filled')) "
-        "  OR NOT EXISTS (SELECT 1 FROM orders o WHERE o.asset_id = a.id AND o.side = 'sell' "
-        "              AND o.status IN ('open', 'partially_filled'))) ORDER BY a.id LIMIT 5")).scalars().all()
+    rows = unhealthy_books(db, 5)
     for asset_id in rows:
         requote_market_maker(db, asset_id)
         db.commit()
     return len(rows)
+
+
+def regenerate_all_books(db: Session, only_unhealthy: bool = False) -> int:
+    """일괄 호가 재생성: rebuild the market maker's ladder on every tradable listed stock."""
+    if only_unhealthy:
+        ids = unhealthy_books(db)
+    else:
+        ids = db.execute(text(
+            "SELECT a.id FROM market_assets a JOIN channels c ON c.id = a.channel_id "
+            "WHERE c.listing_status = 'listed' AND a.trading_status = 'active' AND a.vi_until IS NULL "
+            "ORDER BY a.id")).scalars().all()
+    n = 0
+    for asset_id in ids:
+        try:
+            requote_market_maker(db, asset_id)
+            db.commit()
+            n += 1
+        except Exception:  # one bad stock must not stop the rest
+            db.rollback()
+            logging.getLogger(__name__).exception("regenerate book failed for %s", asset_id)
+    return n
 
 
 def relist_asset(db: Session, asset: MarketAsset, channel: Channel, price: int, shares: int, actor_id: int,

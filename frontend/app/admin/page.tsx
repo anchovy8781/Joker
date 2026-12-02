@@ -525,6 +525,11 @@ function Emergency() {
   return (
     <div className="space-y-4">
       {msg && <p role="status" className="rounded-xl bg-panel2 px-3 py-2 text-sm">{msg}</p>}
+      <Card title="일괄 호가 재생성">
+        <p className="text-sm text-muted">모든 상장 종목의 호가를 한 번에 다시 깔아요. 서버가 느려지지 않게 한 종목씩 백그라운드로 진행돼요. 봇은 호가가 비거나 얇아지거나 겹치면 30초마다 알아서 고쳐요.</p>
+        <button className="btn mt-2 w-full py-2 text-sm" disabled={busy !== null}
+          onClick={() => run("regen", "/api/admin/books/regenerate", {}, "전 종목 호가 재생성을 시작했어요 (1~2분)")}>전 종목 호가 재생성</button>
+      </Card>
       <Card title="자동 비상">
         <p className="text-sm text-muted">1분마다 모든 종목을 살펴요. <b className="text-text">가격이 기준가의 5배 이상이거나 0.2배 이하</b>이면 보유자를 기준가에 정산하고 즉시 재상장해요(리셋).
           <b className="text-text"> 주식 수가 맞지 않으면</b> 거래를 멈추고 운영자에게 알려요. 호가가 한쪽 비면 30초 안에 다시 깔려요.</p>

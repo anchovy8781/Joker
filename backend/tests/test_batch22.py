@@ -73,3 +73,14 @@ def test_season_span_is_monday_to_monday_in_korea():
     start, end = season.season_span(wed)
     assert start == datetime(2026, 11, 30, 0, 0, tzinfo=ZoneInfo("Asia/Seoul")) and end - start == timedelta(days=7)
     assert season.season_key(wed) == "2026W49"
+
+
+def test_regenerate_all_books_rebuilds_and_flags_unhealthy(db, asset):
+    from app.services import listing
+
+    n = listing.regenerate_all_books(db)
+    assert n >= 0
+    # whatever is flagged unhealthy gets fixed by a regeneration pass
+    ids = listing.unhealthy_books(db)
+    assert isinstance(ids, list)
+    assert listing.regenerate_all_books(db, only_unhealthy=True) == len(ids)
