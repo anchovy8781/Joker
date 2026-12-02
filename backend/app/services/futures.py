@@ -74,12 +74,12 @@ def open_position(db: Session, user: User, asset_id: int, side: str, qty: int, l
         raise AppError(409, "NOT_TRADABLE", "지금은 선물 거래를 할 수 없는 종목이에요")
     price = asset.current_price
     notional = price * qty
+    acct = lock_account(db, user.id)  # serialize this user's opens before the count/cap checks
     if db.query(FuturesPosition).filter_by(user_id=user.id, status="open").count() >= MAX_OPEN:
         raise AppError(409, "TOO_MANY_POSITIONS", f"선물 포지션은 동시에 {MAX_OPEN}개까지예요")
     _check_notional(db, user, asset, notional)
     margin = -(-notional // leverage)
     fee = _fee(notional)
-    acct = lock_account(db, user.id)
     if acct.cash_balance - acct.reserved_cash < margin + fee:
         raise AppError(409, "INSUFFICIENT_FUNDS", "증거금이 부족해요", {"required": margin + fee})
     p = FuturesPosition(user_id=user.id, asset_id=asset_id, side=side, qty=qty, leverage=leverage,

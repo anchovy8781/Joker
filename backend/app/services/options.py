@@ -104,11 +104,11 @@ def buy(db: Session, user: User, asset_id: int, kind: str, strike: int, expiry_l
     # any on-tick strike near the money (the chain moves with the price while a player decides)
     if exp is None or not krx.on_tick(strike) or not 0.8 * a.current_price <= strike <= 1.2 * a.current_price:
         raise AppError(422, "INVALID_SERIES", "지금 열려 있는 만기·행사가가 아니에요")
+    acct = lock_account(db, user.id)
     if db.query(OptionPosition).filter_by(user_id=user.id, status="open").count() >= MAX_OPEN:
         raise AppError(409, "TOO_MANY_POSITIONS", f"옵션은 동시에 {MAX_OPEN}건까지예요")
     per_share = bs_price(kind, a.current_price, strike, _days(exp, now), daily_vol(db, asset_id)) * (1 + SPREAD)
     premium = max(1, math.ceil(per_share * CONTRACT_SIZE * contracts))
-    acct = lock_account(db, user.id)
     if acct.cash_balance - acct.reserved_cash < premium:
         raise AppError(409, "INSUFFICIENT_FUNDS", "프리미엄을 낼 현금이 부족해요", {"required": premium})
     p = OptionPosition(user_id=user.id, asset_id=asset_id, kind=kind, strike=strike, expiry=exp,
@@ -142,6 +142,8 @@ def sell(db: Session, user: User, position_id: int) -> dict:
     if p.status != "open":
         raise AppError(409, "ALREADY_CLOSED", "이미 정리된 옵션이에요")
     now = utcnow()
+    if p.expiry <= now:
+        raise AppError(409, "EXPIRED", "이미 만기가 지난 옵션이에요. 곧 자동 정산돼요")
     amount = _value(db, p, db.get(MarketAsset, p.asset_id).current_price, now)
     _pay(db, p, amount, "closed", now)
     return {"id": p.id, "payout": amount, "pnl": amount - p.premium_paid}

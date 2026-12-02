@@ -203,6 +203,7 @@ def predict(db: Session, user: User, asset_id: int, direction: str) -> Predictio
     asset = db.get(MarketAsset, asset_id)
     if asset is None or asset.trading_status != "active":
         raise AppError(409, "NOT_TRADABLE", "지금은 예측할 수 없는 종목이에요")
+    lock_account(db, user.id)  # serialize concurrent predictions per user
     resolve_due(db, user_id=user.id)
     if db.execute(select(Prediction.id).where(Prediction.user_id == user.id, Prediction.asset_id == asset_id,
                                               Prediction.status == "open")).first():

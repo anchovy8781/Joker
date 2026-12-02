@@ -41,7 +41,7 @@ def window_status(db: Session, now: datetime | None = None) -> dict:
 def _fee_paid(db: Session, channel_id: int) -> LedgerEntry | None:
     return db.execute(select(LedgerEntry).where(
         LedgerEntry.reference_type == "channel", LedgerEntry.reference_id == str(channel_id),
-        LedgerEntry.entry_type == "listing_fee")).scalar_one_or_none()
+        LedgerEntry.entry_type == "listing_fee").order_by(LedgerEntry.id.desc())).scalars().first()
 
 
 def refund_fee(db: Session, channel: Channel, actor_id: int | None) -> int:

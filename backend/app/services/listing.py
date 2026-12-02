@@ -301,7 +301,7 @@ def delist(db: Session, asset_id: int, reason: str, actor_id: int, request_id: s
         qty, payout = pos.quantity, pos.quantity * price
         orders = {}
         for side, uid in (("sell", pos.user_id), ("buy", mm.id)):
-            req = OrderRequest(asset_id, side, "limit", qty, price, f"delist:{asset_id}:{pos.user_id}:{side}")
+            req = OrderRequest(asset_id, side, "limit", qty, price, f"delist:{asset_id}:{pos.user_id}:{side}:{uuid.uuid4().hex[:8]}")
             o = Order(user_id=uid, asset_id=asset_id, side=side, order_type="limit", quantity=qty, remaining_quantity=0,
                       limit_price=price, reserved_cash=0, fee_bps=0, status="filled",
                       status_reason="DELISTING_SETTLEMENT", idempotency_key=req.idempotency_key,
@@ -329,6 +329,7 @@ def delist(db: Session, asset_id: int, reason: str, actor_id: int, request_id: s
                f"보유하신 {qty}주가 주당 {price:,} 크레딧으로 정산되어 {payout:,} 크레딧이 입금되었어요. 사유: {reason}",
                "/portfolio")
     mm_pos.reserved_quantity = 0
+    asset.vi_until = asset.vi_kind = asset.vi_base = asset.vi_last_at = None
     asset.trading_status = "halted"
     asset.halt_reason = f"DELISTED — {reason}"[:200]
     asset.version += 1
@@ -347,6 +348,8 @@ def resume(db: Session, asset_id: int, reason: str, actor_id: int | None, reques
     channel = db.get(Channel, asset.channel_id)
     from app.services.pricing import is_stale
 
+    if channel.listing_status != "listed":
+        raise AppError(409, "NOT_LISTED", "상장 상태가 아닌 종목은 거래를 재개할 수 없어요")
     if get_settings().auto_halt_enabled and (channel.data_quality_status == "unavailable"
                                              or is_stale(channel, utcnow())):
         raise AppError(409, "DATA_NOT_FRESH", "Cannot resume: channel data is stale or unavailable")
