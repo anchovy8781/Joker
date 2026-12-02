@@ -124,7 +124,7 @@ def submit(db: Session, user: User, channel_ref: str, note: str | None,
                        {"listing_fee": s.listing_fee})
     value, title = channel_lookup.resolve(channel_ref, api)
     existing = db.execute(select(Channel).where(Channel.youtube_channel_id == value)).scalar_one_or_none()
-    if existing is not None:
+    if existing is not None and existing.listing_status != "delisted":  # a delisted channel may be requested again
         raise AppError(409, "ALREADY_REQUESTED", f"이미 등록된 채널입니다 (상태: {existing.listing_status})",
                        {"listing_status": existing.listing_status})
     hit_rate_limit(f"listing_req:user:{user.id}", *get_settings().rl_listing_requests_per_user)
@@ -152,9 +152,17 @@ def submit(db: Session, user: User, channel_ref: str, note: str | None,
     db.execute(text("SELECT pg_advisory_xact_lock(hashtext('yex_listing_requests'))"))
     if not ticket and window_status(db)["limit_reached"]:
         raise AppError(409, "LISTING_REQUEST_LIMIT_REACHED", "오늘의 상장 요청 최대한도에 도달했습니다")
-    ch = register_channel(db, youtube_channel_id=value, title=title, data_source="youtube_api",
-                          category=None, actor_id=user.id, request_id=request_id,
-                          requested_by=user.id, request_note=(note or None))
+    if existing is not None:  # 재상장 요청: the same channel goes back to review under the new requester
+        ch = existing
+        ch.listing_status, ch.requested_by, ch.request_note = "pending", user.id, (note or None)
+        ch.special_request, ch.special_reason, ch.special_approved = False, None, False
+        ch.approved_by = ch.approved_at = None
+        ch.listing_ticket_used = False
+        db.flush()
+    else:
+        ch = register_channel(db, youtube_channel_id=value, title=title, data_source="youtube_api",
+                              category=None, actor_id=user.id, request_id=request_id,
+                              requested_by=user.id, request_note=(note or None))
     kind, ref = channel_lookup.parse_channel_ref(channel_ref)
     if special:
         ch.special_request, ch.special_reason = True, special[:500]

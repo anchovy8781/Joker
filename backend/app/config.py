@@ -82,6 +82,7 @@ class Settings(BaseSettings):
     mm_depth_bps: int = 4  # market-maker value per ladder level = 0.04% of the (effective) market cap
     min_market_cap: int = 30_000_000_000  # 300억: the smallest a listing may be, and the floor for book depth
     listing_min_subscribers: int = 100_000  # channels below this are too obscure to list
+    emergency_auto_reset: bool = True  # a stock with a corrupt price is settled at its reference price and relisted at once
     market_guards: bool = True  # per-order, per-holder and derivative size limits relative to market cap
     max_holding_bps: int = 500  # one player may hold at most 5% of a stock's shares
     max_order_cap_bps: int = 50  # one order may be at most 0.5% of the market cap

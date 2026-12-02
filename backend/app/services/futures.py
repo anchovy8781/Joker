@@ -164,3 +164,17 @@ def open_value(db: Session, user_ids: list[int]) -> dict[int, int]:
                                .where(FuturesPosition.user_id.in_(user_ids), FuturesPosition.status == "open")).all():
         out[p.user_id] = out.get(p.user_id, 0) + max(0, p.margin + pnl(p, price))
     return out
+
+
+def settle_asset(db: Session, asset_id: int, price: int) -> int:
+    """상장폐지 / 리셋: close every open futures position on a stock at the settlement price."""
+    now = utcnow()
+    n = 0
+    for p in db.execute(select(FuturesPosition).where(FuturesPosition.asset_id == asset_id,
+                                                      FuturesPosition.status == "open")
+                        .with_for_update()).scalars().all():
+        payout = _settle(db, p, price, "closed", now)
+        notify(db, p.user_id, "futures_settled", "선물 포지션 정산", f"종목 상장폐지로 {price:,}에 정리됐어요. 정산액 {payout:,}",
+               f"/assets/{asset_id}")
+        n += 1
+    return n

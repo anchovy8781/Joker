@@ -10,6 +10,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session, aliased
 
 from app.api.serialize import freshness
+from app import fastpath
 from app.config import get_settings
 from app.db import get_db, run_in_transaction
 from app.errors import AppError
@@ -225,8 +226,8 @@ def quick_list(body: QuickListIn, request: Request, admin: User = Depends(requir
             ch = listing.register_channel(s, youtube_channel_id=info["youtube_channel_id"], title=info["title"][:200],
                                           data_source="youtube_api", category=None, actor_id=admin_id,
                                           request_id=_rid(request))
-        elif ch.listing_status == "rejected":
-            ch.listing_status = "pending"
+        elif ch.listing_status in ("rejected", "delisted"):  # (a delisted channel relists as its old stock)
+            ch.listing_status = "pending" if ch.listing_status == "rejected" else "delisted"
         ch.handle = info["handle"] or ch.handle
         ch.thumbnail_url = info["thumbnail_url"] or ch.thumbnail_url
         if info["subscriber_count"] is not None:
@@ -504,6 +505,78 @@ def hide_chat(message_id: int, body: ReasonIn, request: Request, admin: User = D
 
 
 # ---------------------------------------------------------------- operations (one-touch)
+
+
+@router.post("/assets/{asset_id}/reset")
+def reset_asset(asset_id: int, body: ReasonIn, request: Request, admin: User = Depends(require_admin),
+                db: Session = Depends(get_db)):
+    """비상: delist at the reference price and relist at once (no 공모 auction)."""
+    out = run_in_transaction(db, lambda s: listing.reset_listing(s, asset_id, body.reason, admin.id, _rid(request)))
+    fastpath.clear_responses()
+    return out
+
+
+@router.post("/assets/{asset_id}/emergency/{action}")
+def emergency(asset_id: int, action: Literal["cancel-orders", "requote", "price"], body: dict, request: Request,
+              admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """비상 도구: cancel every order on a stock, rebuild the market maker's book, or correct the price."""
+    from app.services.orders import cancel_all_for_asset
+
+    reason = str((body or {}).get("reason") or "비상 조치")[:200]
+
+    def tx(s: Session):
+        if action == "price":
+            try:
+                price = int((body or {}).get("price"))
+            except (TypeError, ValueError):
+                raise AppError(422, "INVALID_PRICE", "가격을 입력해 주세요")
+            return listing.set_price(s, asset_id, price, reason, admin.id, _rid(request))
+        a = listing.lock_asset(s, asset_id)
+        if action == "cancel-orders":
+            n = cancel_all_for_asset(s, asset_id, None, "EMERGENCY_CANCEL")
+            write_audit(s, "asset.emergency_cancel", actor_id=admin.id, target_type="asset", target_id=asset_id,
+                        request_id=_rid(request), metadata={"reason": reason, "canceled": n})
+            if a.trading_status == "active":
+                listing.requote_market_maker(s, asset_id)
+            return {"canceled": n}
+        placed = listing.requote_market_maker(s, asset_id)
+        write_audit(s, "asset.emergency_requote", actor_id=admin.id, target_type="asset", target_id=asset_id,
+                    request_id=_rid(request), metadata={"reason": reason, **{k: v for k, v in placed.items() if k != "centre"}})
+        return placed
+    out = run_in_transaction(db, tx)
+    fastpath.clear_responses()
+    return out
+
+
+@router.get("/emergency")
+def emergency_overview(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """The 비상 screen: every stock with what is wrong with it (if anything), and the delisted ones."""
+    from sqlalchemy import func as f
+
+    rows = db.execute(select(MarketAsset, Channel).join(Channel, Channel.id == MarketAsset.channel_id)
+                      .order_by(MarketAsset.id)).all()
+    held = dict(db.execute(text("SELECT asset_id, COALESCE(SUM(quantity), 0) FROM positions GROUP BY asset_id")).all())
+    mm_sides = {(aid, side) for aid, side in db.execute(text(
+        "SELECT DISTINCT asset_id, side FROM orders WHERE status IN ('open', 'partially_filled')")).all()}
+    out = []
+    for a, c in rows:
+        flags = []
+        ref = a.reference_price or 0
+        if c.listing_status == "delisted":
+            flags.append("상장폐지")
+        elif a.trading_status != "active":
+            flags.append("거래정지")
+        if c.listing_status == "listed" and a.trading_status == "active":
+            if a.current_price <= 0 or (ref and (a.current_price > ref * 5 or a.current_price < ref * 0.2)):
+                flags.append("가격 이상")
+            if int(held.get(a.id, 0)) != a.shares_outstanding:
+                flags.append("주식 수 불일치")
+            if a.vi_until is None and ((a.id, "buy") not in mm_sides or (a.id, "sell") not in mm_sides):
+                flags.append("호가 한쪽 비어 있음")
+        out.append({"asset_id": a.id, "symbol": a.symbol, "title": c.title.replace("[DEMO] ", ""), "channel_id": c.id,
+                    "listing_status": c.listing_status, "trading_status": a.trading_status, "halt_reason": a.halt_reason,
+                    "price": a.current_price, "reference_price": ref, "flags": flags})
+    return {"auto_reset": get_settings().emergency_auto_reset, "items": out}
 
 
 @router.post("/assets/{asset_id}/delist")

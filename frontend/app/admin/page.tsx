@@ -20,7 +20,7 @@ type Recon = { id: number; status: string; checked_accounts: number; mismatches:
 type PU = { id: number; symbol: string; effective_date: string; status: string; old_price: number; new_price: number; error: string | null };
 type Ticket = { id: number; status: string; reason?: string; message?: string; target_type?: string; target_id?: string | null; user_id?: number; created_at: string; resolution: string | null };
 
-const TABS = [["overview", "운영 현황"], ["listing", "상장 승인"], ["users", "사용자"], ["bots", "봇 리그"], ["settings", "설정"], ["chat", "채팅 관리"], ["risk", "위험 이벤트"], ["audit", "감사 로그"], ["jobs", "작업·가격 갱신"], ["recon", "원장 대사"], ["tickets", "신고·이의"], ["notice", "공지"]] as const;
+const TABS = [["overview", "운영 현황"], ["listing", "상장 승인"], ["emergency", "비상"], ["users", "사용자"], ["bots", "봇 리그"], ["settings", "설정"], ["chat", "채팅 관리"], ["risk", "위험 이벤트"], ["audit", "감사 로그"], ["jobs", "작업·가격 갱신"], ["recon", "원장 대사"], ["tickets", "신고·이의"], ["notice", "공지"]] as const;
 
 export default function AdminPage() {
   const { user, ready } = useAuth();
@@ -46,6 +46,7 @@ export default function AdminPage() {
       {tab === "risk" && <Risk />}
       {tab === "audit" && <AuditTab />}
       {tab === "jobs" && <Jobs />}
+      {tab === "emergency" && <Emergency />}
       {tab === "recon" && <ReconTab />}
       {tab === "tickets" && <Tickets />}
       {tab === "notice" && <Notice />}
@@ -469,6 +470,104 @@ function AuditTab() {
         </table></div>
       )}
     </Card>
+  );
+}
+
+type EmergencyItem = { asset_id: number; symbol: string; title: string; channel_id: number; listing_status: string;
+  trading_status: string; halt_reason: string | null; price: number; reference_price: number; flags: string[] };
+
+/** 비상: what is wrong with which stock, and the tools to fix it — cancel orders, rebuild the book,
+ *  correct the price, delist and relist at once (리셋), or relist a delisted stock. */
+function Emergency() {
+  const { data, reload } = useApi<{ auto_reset: boolean; items: EmergencyItem[] }>("/api/admin/emergency", 10_000);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [price, setPrice] = useState<Record<number, string>>({});
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const run = async (key: string, path: string, body: unknown, done: string) => {
+    setBusy(key); setMsg(null);
+    try { await api(path, { method: "POST", body }); setMsg(`✓ ${done}`); setConfirm(null); reload(); }
+    catch (e) { setMsg(`⚠ ${e instanceof ApiError ? e.message : "실패했어요"}`); }
+    finally { setBusy(null); }
+  };
+  const items = data?.items ?? [];
+  const problems = items.filter((i) => i.flags.length > 0 && i.listing_status === "listed");
+  const delisted = items.filter((i) => i.listing_status === "delisted");
+  const ok = items.filter((i) => i.flags.length === 0 && i.listing_status === "listed");
+  const Tools = ({ i }: { i: EmergencyItem }) => (
+    <div className="mt-2 space-y-2">
+      <div className="grid grid-cols-2 gap-2">
+        <button className="btn-ghost py-2 text-sm" disabled={busy !== null}
+          onClick={() => run(`rq${i.asset_id}`, `/api/admin/assets/${i.asset_id}/emergency/requote`, {}, `${i.symbol} 호가를 다시 깔았어요`)}>호가 재생성</button>
+        <button className="btn-ghost py-2 text-sm" disabled={busy !== null}
+          onClick={() => run(`cx${i.asset_id}`, `/api/admin/assets/${i.asset_id}/emergency/cancel-orders`, { reason: "비상 주문 전체 취소" }, `${i.symbol} 모든 주문을 취소했어요`)}>주문 전체 취소</button>
+      </div>
+      <div className="flex gap-2">
+        <input className="input flex-1 py-2" inputMode="numeric" placeholder={`가격 보정 (현재 ${credits(i.price)})`} value={price[i.asset_id] ?? ""}
+          onChange={(e) => setPrice({ ...price, [i.asset_id]: e.target.value.replace(/\D/g, "") })} />
+        <button className="btn-ghost shrink-0 px-4 py-2 text-sm" disabled={busy !== null || !price[i.asset_id]}
+          onClick={() => run(`pr${i.asset_id}`, `/api/admin/assets/${i.asset_id}/emergency/price`, { price: Number(price[i.asset_id]), reason: "비상 가격 보정" }, `${i.symbol} 가격을 보정했어요`)}>보정</button>
+      </div>
+      {confirm === `rs${i.asset_id}` ? (
+        <div className="rounded-xl border border-red-500/50 bg-red-500/10 p-3 text-sm">
+          보유자 전원을 기준가 ₩{credits(i.reference_price)}에 정산하고 바로 재상장해요. 되돌릴 수 없어요.
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <button className="btn-danger py-2" disabled={busy !== null}
+              onClick={() => run(`rs${i.asset_id}`, `/api/admin/assets/${i.asset_id}/reset`, { reason: "운영자 비상 리셋" }, `${i.symbol} 상폐 후 재상장 완료`)}>리셋 실행</button>
+            <button className="btn-ghost py-2" onClick={() => setConfirm(null)}>취소</button>
+          </div>
+        </div>
+      ) : (
+        <button className="btn-danger w-full py-2 text-sm" disabled={busy !== null} onClick={() => setConfirm(`rs${i.asset_id}`)}>즉시 상장폐지 후 재상장 (리셋)</button>
+      )}
+    </div>
+  );
+  return (
+    <div className="space-y-4">
+      {msg && <p role="status" className="rounded-xl bg-panel2 px-3 py-2 text-sm">{msg}</p>}
+      <Card title="자동 비상">
+        <p className="text-sm text-muted">1분마다 모든 종목을 살펴요. <b className="text-text">가격이 기준가의 5배 이상이거나 0.2배 이하</b>이면 보유자를 기준가에 정산하고 즉시 재상장해요(리셋).
+          <b className="text-text"> 주식 수가 맞지 않으면</b> 거래를 멈추고 운영자에게 알려요. 호가가 한쪽 비면 30초 안에 다시 깔려요.</p>
+        <p className="mt-1 text-xs text-muted">자동 리셋: {data?.auto_reset ? "켜짐" : "꺼짐 (정지만 해요)"}</p>
+      </Card>
+      <Card title={`문제 있는 종목 ${problems.length}`}>
+        {!data ? <Empty>불러오는 중…</Empty> : problems.length === 0 ? <Empty>지금 문제가 있는 종목이 없어요</Empty> : (
+          <ul className="space-y-3">
+            {problems.map((i) => (
+              <li key={i.asset_id} className="rounded-2xl bg-panel2 p-3">
+                <div className="flex justify-between gap-2"><b>{i.title} <span className="font-mono text-xs text-muted">{i.symbol}</span></b><span className="text-sm tabular-nums">₩{credits(i.price)}</span></div>
+                <div className="mt-1 flex flex-wrap gap-1">{i.flags.map((f) => <span key={f} className="rounded bg-red-500/15 px-1.5 py-0.5 text-xs font-bold text-red-300">{f}</span>)}</div>
+                <Tools i={i} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+      <Card title={`상장폐지된 종목 ${delisted.length}`}>
+        {delisted.length === 0 ? <Empty>상장폐지된 종목이 없어요</Empty> : (
+          <ul className="divide-y divide-line">
+            {delisted.map((i) => (
+              <li key={i.asset_id} className="flex items-center gap-3 py-2.5">
+                <div className="min-w-0 flex-1"><div className="truncate font-semibold">{i.title}</div><div className="truncate text-xs text-muted">{i.symbol} · {i.halt_reason}</div></div>
+                <button className="btn-primary shrink-0 px-4 py-2 text-sm" disabled={busy !== null}
+                  onClick={() => run(`rl${i.asset_id}`, `/api/admin/channels/${i.channel_id}/approve`, { reason: "재상장 승인" }, `${i.symbol} 재상장했어요`)}>재상장</button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+      <details className="rounded-3xl bg-panel p-4">
+        <summary className="cursor-pointer font-bold">정상 종목 {ok.length}개 · 비상 도구</summary>
+        <ul className="mt-3 space-y-3">
+          {ok.map((i) => (
+            <li key={i.asset_id} className="rounded-2xl bg-panel2 p-3">
+              <div className="flex justify-between gap-2"><b>{i.title} <span className="font-mono text-xs text-muted">{i.symbol}</span></b><span className="text-sm tabular-nums">₩{credits(i.price)}</span></div>
+              <Tools i={i} />
+            </li>
+          ))}
+        </ul>
+      </details>
+    </div>
   );
 }
 

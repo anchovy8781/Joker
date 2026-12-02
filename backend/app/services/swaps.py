@@ -151,3 +151,18 @@ def open_value(db: Session, user_ids: list[int]) -> dict[int, int]:
                            prices.get(s.pay_asset_id) if s.pay_asset_id else None, now)
         out[s.user_id] = out.get(s.user_id, 0) + max(0, v)
     return out
+
+
+def settle_asset(db: Session, asset_id: int) -> int:
+    """상장폐지 / 리셋: close every open swap that has this stock on either side, at the stock's
+    current (settlement) price."""
+    now = utcnow()
+    n = 0
+    for s in db.execute(select(SwapPosition).where(
+            SwapPosition.status == "open",
+            (SwapPosition.receive_asset_id == asset_id) | (SwapPosition.pay_asset_id == asset_id))
+            .with_for_update()).scalars().all():
+        payout = _settle(db, s, now, "closed")
+        notify(db, s.user_id, "swap_settled", "스왑 정산 (종목 상장폐지)", f"정산액 {payout:,} 크레딧", "/derivatives")
+        n += 1
+    return n

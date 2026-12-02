@@ -143,8 +143,12 @@ def approve_listing(
     channel = db.execute(select(Channel).where(Channel.id == channel_id).with_for_update().execution_options(populate_existing=True)).scalar_one_or_none()
     if channel is None:
         raise AppError(404, "CHANNEL_NOT_FOUND", "Channel not found")
-    if channel.listing_status not in ("pending", "approved"):
+    if channel.listing_status not in ("pending", "approved", "delisted"):
         raise AppError(409, "INVALID_LISTING_STATE", f"Channel is {channel.listing_status}")
+    previous = db.execute(select(MarketAsset).where(MarketAsset.channel_id == channel.id).with_for_update()).scalar_one_or_none()
+    if previous is not None:  # 재상장: a delisted channel lists again as the same stock (same symbol and history)
+        return relist_asset(db, previous, channel, initial_price, shares_outstanding, actor_id, request_id,
+                            celebrity_new_channel=celebrity_new_channel)
     symbol = symbol.upper()
     if not SYMBOL_RE.match(symbol):
         raise AppError(422, "INVALID_SYMBOL", "Symbol must be 2-12 uppercase letters/digits")
@@ -262,7 +266,8 @@ def delist(db: Session, asset_id: int, reason: str, actor_id: int, request_id: s
     record everything, so reconciliation stays exact."""
     from app.models import AutoOrder
 
-    _require_admin(db, actor_id)
+    if actor_id is not None:  # None = the system itself (the automatic emergency reset)
+        _require_admin(db, actor_id)
     asset = lock_asset(db, asset_id)
     channel = db.get(Channel, asset.channel_id)
     if channel.listing_status != "listed":
@@ -270,7 +275,13 @@ def delist(db: Session, asset_id: int, reason: str, actor_id: int, request_id: s
     price = settlement_price or asset.current_price or asset.reference_price
     if price <= 0:
         raise AppError(422, "INVALID_PRICE", "정산 가격이 올바르지 않아요")
+    asset.current_price = price  # derivatives settle against it
     canceled = cancel_all_for_asset(db, asset_id, None, "DELISTED")
+    from app.services import futures, options, swaps
+
+    derivs = {"futures": futures.settle_asset(db, asset_id, price), "options": options.settle_asset(db, asset_id, price)}
+    asset.current_price = price
+    derivs["swaps"] = swaps.settle_asset(db, asset_id)
     autos = db.execute(select(AutoOrder).where(AutoOrder.asset_id == asset_id, AutoOrder.status == "active")).scalars().all()
     for a in autos:
         a.status = "canceled"
@@ -324,7 +335,8 @@ def delist(db: Session, asset_id: int, reason: str, actor_id: int, request_id: s
     channel.listing_status = "delisted"
     write_audit(db, "asset.delist", actor_id=actor_id, target_type="asset", target_id=asset_id, request_id=request_id,
                 metadata={"reason": reason, "settlement_price": price, "holders_paid": paid_users,
-                          "credits_paid": paid_total, "orders_canceled": canceled, "auto_orders_canceled": len(autos)})
+                          "credits_paid": paid_total, "orders_canceled": canceled, "auto_orders_canceled": len(autos),
+                          "derivatives_settled": derivs})
     db.flush()
     return {"asset_id": asset_id, "symbol": asset.symbol, "settlement_price": price, "holders_paid": paid_users,
             "credits_paid": paid_total, "orders_canceled": canceled}
@@ -582,3 +594,122 @@ def heal_books(db: Session) -> int:
         requote_market_maker(db, asset_id)
         db.commit()
     return len(rows)
+
+
+def relist_asset(db: Session, asset: MarketAsset, channel: Channel, price: int, shares: int, actor_id: int,
+                 request_id: str | None = None, *, ipo: bool = True, celebrity_new_channel: bool = False,
+                 reason: str | None = None) -> MarketAsset:
+    """재상장: bring a delisted stock back. Every player's position was settled to zero when it was
+    delisted, so the market maker holds the whole float again; the stock keeps its symbol and its
+    price history, gets a fresh 공모가 and share count, opens as a new debut (공모 경매 unless ipo=False)."""
+    s = get_settings()
+    if asset.trading_status != "halted" or not (asset.halt_reason or "").startswith("DELISTED"):
+        raise AppError(409, "NOT_DELISTED", "상장폐지된 종목만 재상장할 수 있어요")
+    if not (s.min_price <= price <= 10_000_000) or not (1_000 <= shares <= 1_000_000_000):
+        raise AppError(422, "INVALID_TERMS", "공모가나 주식 수가 올바르지 않아요")
+    held = db.execute(select(Position).where(Position.asset_id == asset.id, Position.quantity > 0,
+                                             Position.user_id != get_market_maker(db).id)).first()
+    if held is not None:
+        raise AppError(409, "POSITIONS_LEFT", "정산되지 않은 보유 주식이 남아 있어요")
+    now = utcnow()
+    mm = get_market_maker(db)
+    cancel_all_for_asset(db, asset.id, None, "RELISTED")
+    asset.reference_price = asset.previous_price = asset.current_price = price
+    asset.shares_outstanding = shares
+    asset.trading_status, asset.halt_reason = "active", None
+    asset.vi_until = asset.vi_kind = asset.vi_base = asset.vi_last_at = None
+    asset.created_at = now  # a new first day: the debut price limits apply again
+    asset.price_updated_at, asset.last_trade_at = now, None
+    asset.version += 1
+    pos = db.get(Position, (mm.id, asset.id)) or Position(user_id=mm.id, asset_id=asset.id, quantity=0, reserved_quantity=0,
+                                                         average_cost=Decimal(0), realized_pnl=Decimal(0))
+    pos.quantity, pos.reserved_quantity, pos.average_cost = shares, 0, Decimal(0)
+    db.add(pos)
+    channel.listing_status, channel.listed_at = "listed", now
+    if celebrity_new_channel:
+        asset.celebrity_until = now + timedelta(days=s.celebrity_surcharge_days)
+    bars.record_reference_bar(db, asset.id, price, now)
+    db.flush()
+    write_audit(db, "asset.relist", actor_id=actor_id, target_type="asset", target_id=asset.id, request_id=request_id,
+                metadata={"symbol": asset.symbol, "price": price, "shares": shares, "ipo": ipo and s.ipo_auction_minutes > 0,
+                          "reason": reason})
+    if channel.requested_by:
+        notify(db, channel.requested_by, "listing_approved", f"재상장: {asset.symbol}",
+               f"'{channel.title}'이(가) {asset.symbol}(으)로 다시 상장되었습니다.", f"/assets/{asset.id}")
+    requote_market_maker(db, asset.id)
+    if ipo and s.ipo_auction_minutes > 0:
+        _open_ipo_auction(db, asset, mm, now)
+    return asset
+
+
+def reset_listing(db: Session, asset_id: int, reason: str, actor_id: int | None, request_id: str | None = None,
+                  price: int | None = None) -> dict:
+    """비상 리셋 — 즉시 상장폐지 후 재상장: everyone holding the stock is paid out at `price` (default: its
+    reference price, which is what the stock was worth before whatever went wrong), derivatives on it
+    are settled, and it relists at once on the same terms, with no 공모 auction, so trading resumes
+    within the same second."""
+    asset = lock_asset(db, asset_id)
+    channel = db.get(Channel, asset.channel_id)
+    settle = price or asset.reference_price
+    shares = asset.shares_outstanding
+    out = delist(db, asset_id, f"비상 리셋: {reason}", actor_id, request_id, settlement_price=settle)
+    relist_asset(db, asset, channel, settle, shares, actor_id, request_id, ipo=False, reason=reason)
+    write_audit(db, "asset.reset", actor_id=actor_id, target_type="asset", target_id=asset_id, request_id=request_id,
+                metadata={"reason": reason, "price": settle, **{k: out[k] for k in ("holders_paid", "credits_paid")}})
+    return {**out, "relisted_at": settle}
+
+
+def set_price(db: Session, asset_id: int, price: int, reason: str, actor_id: int, request_id: str | None = None) -> dict:
+    """비상 가격 보정: put the last price back where it belongs (cancels every order, then quotes around it)."""
+    _require_admin(db, actor_id)
+    asset = lock_asset(db, asset_id)
+    if not (get_settings().min_price <= price <= 10_000_000):
+        raise AppError(422, "INVALID_PRICE", "가격이 올바르지 않아요")
+    old = asset.current_price
+    cancel_all_for_asset(db, asset_id, None, "PRICE_CORRECTION")
+    asset.current_price = price
+    asset.last_trade_at = utcnow()
+    asset.version += 1
+    write_audit(db, "asset.price_correction", actor_id=actor_id, target_type="asset", target_id=asset_id,
+                request_id=request_id, metadata={"old": old, "new": price, "reason": reason})
+    db.flush()
+    if asset.trading_status == "active":
+        requote_market_maker(db, asset_id)
+    return {"asset_id": asset_id, "old": old, "new": price}
+
+
+def emergency_scan(db: Session) -> dict:
+    """자동 비상: find stocks that are visibly broken and act at once.
+      * a corrupt price (zero, or beyond 5x / 0.2x of the reference): the stock is reset (settled at its
+        reference price and relisted) when emergency_auto_reset is on, otherwise halted;
+      * the share count no longer adds up (holdings != float): halted and the operators are told —
+        nothing is settled automatically on numbers that disagree.
+    Every action is audited and every administrator is notified."""
+    s = get_settings()
+    out = {"reset": [], "halted": []}
+    rows = db.execute(select(MarketAsset).join(Channel, Channel.id == MarketAsset.channel_id).where(
+        Channel.listing_status == "listed", MarketAsset.trading_status == "active")).scalars().all()
+    held = dict(db.execute(text("SELECT asset_id, COALESCE(SUM(quantity), 0) FROM positions GROUP BY asset_id")).all())
+    admins = db.execute(select(User.id).where(User.role == "admin", User.status == "active")).scalars().all()
+    for a in rows:
+        problem = None
+        ref = a.reference_price or 0
+        if a.current_price <= 0 or (ref and (a.current_price > ref * 5 or a.current_price < ref * 0.2)):
+            problem = f"가격 이상 ({a.current_price:,} / 기준가 {ref:,})"
+        elif int(held.get(a.id, 0)) != a.shares_outstanding:
+            problem = f"주식 수 불일치 (보유 합계 {int(held.get(a.id, 0)):,} / 발행 {a.shares_outstanding:,})"
+        if problem is None:
+            continue
+        if problem.startswith("가격") and s.emergency_auto_reset and ref > 0:
+            reset_listing(db, a.id, f"자동 비상 — {problem}", None)
+            out["reset"].append(a.symbol)
+            title, body = f"{a.symbol} 자동 리셋", f"{problem} → 기준가로 정산하고 즉시 재상장했어요."
+        else:
+            halt(db, a.id, f"EMERGENCY: {problem}", None)
+            out["halted"].append(a.symbol)
+            title, body = f"{a.symbol} 거래 정지 (비상)", f"{problem} — 운영자 확인이 필요해요."
+        write_audit(db, "asset.emergency", target_type="asset", target_id=a.id, metadata={"problem": problem})
+        for uid in admins:
+            notify(db, uid, "emergency", title, body, "/admin?tab=emergency")
+    db.flush()
+    return out

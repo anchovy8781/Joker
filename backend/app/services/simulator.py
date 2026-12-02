@@ -26,6 +26,7 @@ _last_predictions = float("-inf")
 _load = 0.0  # 0 (idle) .. 1 (ticks taking 10s+): the simulator does less when the instance is struggling
 _last_products = float("-inf")
 _last_futures = float("-inf")
+_last_emergency = float("-inf")
 
 # Live numbers for the status page: is the simulator running here, how long ticks take and
 # how many bot orders went through in the last minute.
@@ -45,7 +46,7 @@ def snapshot() -> dict:
 def _round() -> None:
     """Every few seconds: the price heartbeat. Every bot_persona_interval_seconds: a full
     round where the big personas (whales, value investors, momentum...) make decisions."""
-    global _last_persona_round, _last_retention, _last_predictions, _last_products, _last_futures
+    global _last_persona_round, _last_retention, _last_predictions, _last_products, _last_futures, _last_emergency
     from app import fastpath
     from app.services import bots, runtime_settings
 
@@ -85,6 +86,14 @@ def _round() -> None:
             products.ensure_derivative_products(db)
             products.tick(db)  # 원자재 prices, ETN / 커버드콜 NAVs, product bars
             db.commit()
+        if time.monotonic() - _last_emergency >= 60:  # 자동 비상: corrupt prices and share counts
+            _last_emergency = time.monotonic()
+            from app.services.listing import emergency_scan
+
+            found = emergency_scan(db)
+            db.commit()
+            if found["reset"] or found["halted"]:
+                log.warning("emergency scan: %s", found)
         if time.monotonic() - _last_products >= 300:  # launch 금융상품 whose criteria are now met
             _last_products = time.monotonic()
             from app.services import products

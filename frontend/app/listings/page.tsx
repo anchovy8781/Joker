@@ -117,9 +117,9 @@ export default function Listings() {
               <input className="input mt-1" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
             </label>
           )}
-          <button className="btn-primary w-full py-2.5" disabled={pending || !preview || !!preview.listing_status || needReason || closed || short}>
+          <button className="btn-primary w-full py-2.5" disabled={pending || !preview || (!!preview.listing_status && preview.listing_status !== "delisted") || needReason || closed || short}>
             {closed ? (w?.limit_reached ? "요청 최대한도 도달" : "오후 7시부터 요청 가능") : short ? "비용 부족" : pending ? "처리 중…" : !preview ? "채널을 먼저 확인해 주세요"
-              : preview.listing_status ? "요청할 수 없는 채널" : needReason ? "신청 사유를 적어 주세요"
+              : preview.listing_status && preview.listing_status !== "delisted" ? "요청할 수 없는 채널" : needReason ? "신청 사유를 적어 주세요"
               : obscure ? `'${preview.title}' 특별승인 신청` : ticket ? `'${preview.title}' 상장요청권으로 요청` : `'${preview.title}' ₩${credits(fee)}로 상장 요청`}
           </button>
           {msg && <p role="status" className="text-sm">{msg}</p>}

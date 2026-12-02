@@ -199,3 +199,19 @@ def open_value(db: Session, user_ids: list[int]) -> dict[int, int]:
 
 def count_open(db: Session) -> int:
     return int(db.execute(select(func.count(OptionPosition.id)).where(OptionPosition.status == "open")).scalar_one())
+
+
+def settle_asset(db: Session, asset_id: int, price: int) -> int:
+    """상장폐지 / 리셋: every open option on a stock expires now at its intrinsic value."""
+    now = utcnow()
+    n = 0
+    for p in db.execute(select(OptionPosition).where(OptionPosition.asset_id == asset_id,
+                                                     OptionPosition.status == "open").with_for_update()).scalars().all():
+        intrinsic = max(0, price - p.strike) if p.kind == "call" else max(0, p.strike - price)
+        amount = intrinsic * CONTRACT_SIZE * p.contracts
+        _pay(db, p, amount, "expired", now)
+        notify(db, p.user_id, "option_expired", "옵션 만기 (종목 상장폐지)",
+               f"{'콜' if p.kind == 'call' else '풋'} {p.strike:,} · 정산가 {price:,} · "
+               + (f"{amount:,} 크레딧 정산" if amount else "가치 없이 소멸했어요"), f"/assets/{asset_id}")
+        n += 1
+    return n
