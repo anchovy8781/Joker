@@ -27,6 +27,7 @@ _load = 0.0  # 0 (idle) .. 1 (ticks taking 10s+): the simulator does less when t
 _last_products = float("-inf")
 _last_futures = float("-inf")
 _last_emergency = float("-inf")
+_last_season = float("-inf")
 
 # Live numbers for the status page: is the simulator running here, how long ticks take and
 # how many bot orders went through in the last minute.
@@ -46,7 +47,7 @@ def snapshot() -> dict:
 def _round() -> None:
     """Every few seconds: the price heartbeat. Every bot_persona_interval_seconds: a full
     round where the big personas (whales, value investors, momentum...) make decisions."""
-    global _last_persona_round, _last_retention, _last_predictions, _last_products, _last_futures, _last_emergency
+    global _last_persona_round, _last_retention, _last_predictions, _last_products, _last_futures, _last_emergency, _last_season
     from app import fastpath
     from app.services import bots, runtime_settings
 
@@ -94,6 +95,12 @@ def _round() -> None:
             db.commit()
             if found["reset"] or found["halted"]:
                 log.warning("emergency scan: %s", found)
+        if time.monotonic() - _last_season >= 300 and _load < 0.6:  # 주간 시즌 리그, 배당 (services/season.py)
+            _last_season = time.monotonic()
+            from app.services import season
+
+            season.tick(db)
+            db.commit()
         if time.monotonic() - _last_products >= 300:  # launch 금융상품 whose criteria are now met
             _last_products = time.monotonic()
             from app.services import products

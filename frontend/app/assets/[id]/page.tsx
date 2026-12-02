@@ -81,7 +81,9 @@ export default function AssetPage() {
   const positions = useApi<Position[]>(user ? "/api/account/positions" : null, 10_000);
   const orders = useApi<Order[]>(user ? `/api/orders?asset_id=${id}&limit=20` : null, 10_000);
 
+  const divs = useApi<{ yields: Record<string, number> }>(user ? "/api/dividends" : null, 120_000);
   const a = asset.data;
+  const dividend = a ? divs.data?.yields[String(a.id)] ?? 0 : 0;
   if (asset.error) return <ErrorBox error={asset.error} />;
   if (!a) return <Empty>불러오는 중…</Empty>;
   const pos = positions.data?.find((p) => p.asset_id === a.id);
@@ -189,6 +191,7 @@ export default function AssetPage() {
               <Metric label="거래량 (24h)" value={`${credits(a.volume_24h)}주`} />
               <Metric label="인기도" value={a.popularity_score ? `${a.popularity_score} / 50 ${popularityLabel(a.popularity_score)}` : "—"} />
               <Metric label="상장 주식 수" value={`${compact(a.shares_outstanding)}주`} />
+              <Metric label="주간 배당" value={dividend ? `${dividend}%` : "없음"} />
             </div>
             {a.channel.content_mix && <ContentMix mix={a.channel.content_mix} />}
             <Card title="투자자별 수급" right={<span className="text-xs text-muted">최근 5일</span>}>

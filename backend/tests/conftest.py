@@ -36,7 +36,7 @@ TABLES = [
     "auto_orders", "donations", "popularity_history", "user_missions", "notifications", "chat_messages", "trades", "ledger_entries", "audit_logs", "orders", "positions", "accounts", "sessions",
     "market_bars", "channel_metrics", "market_events", "price_updates", "risk_events", "appeals",
     "reports", "announcements", "jobs", "rate_limits", "reconciliation_runs", "api_quota_usage",
-    "market_assets", "channels", "users", "products", "product_bars", "product_positions",
+    "market_assets", "channels", "users", "products", "product_bars", "product_positions", "season_snapshots", "season_results",
 ]
 
 

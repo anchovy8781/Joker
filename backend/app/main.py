@@ -9,7 +9,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from app.api import account, admin, auth, internal, market, orders, social
+from app.api import account, admin, auth, extras, internal, market, orders, social
 from app import fastpath
 from app.config import get_settings
 from app.errors import AppError, install_error_handlers
@@ -149,7 +149,7 @@ def create_app() -> FastAPI:
     )
 
     for r in (auth.router, market.router, account.router, orders.router, social.router, admin.router,
-              internal.router):
+              internal.router, extras.router):
         app.include_router(r)
 
     @app.get("/api/ping")
