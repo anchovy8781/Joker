@@ -112,7 +112,7 @@ class LedgerEntry(Base):
             "'admin_adjustment','correction','mission_reward','donation_sent','donation_received',"
             "'admin_grant','listing_fee','listing_fee_refund','system_funding','product_buy','product_sell',"
             "'futures_margin','futures_settle','option_premium','option_payout','swap_margin','swap_settle',"
-            "'product_distribution','dividend')",
+            "'product_distribution','dividend','lending_fee','lending_settle','takeover_pay','takeover_receive')",
             name="ck_ledger_entry_type",
         ),
         Index(

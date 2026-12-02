@@ -56,7 +56,10 @@ def reconcile(db: Session) -> ReconciliationRun:
     for uid, aid, qty, net in db.execute(text(
         "SELECT p.user_id, p.asset_id, p.quantity, "
         "COALESCE((SELECT SUM(quantity) FROM trades t WHERE t.buyer_id = p.user_id AND t.asset_id = p.asset_id), 0) - "
-        "COALESCE((SELECT SUM(quantity) FROM trades t WHERE t.seller_id = p.user_id AND t.asset_id = p.asset_id), 0) "
+        "COALESCE((SELECT SUM(quantity) FROM trades t WHERE t.seller_id = p.user_id AND t.asset_id = p.asset_id), 0) + "
+        # shares borrowed (대차) and not yet handed back in kind arrive without a trade
+        "COALESCE((SELECT SUM(quantity) FROM share_loans l WHERE l.user_id = p.user_id AND l.asset_id = p.asset_id "
+        "          AND NOT l.in_kind), 0) "
         "FROM positions p JOIN users u ON u.id = p.user_id WHERE u.role NOT IN ('system', 'bot')"
     )).all():
         if qty != net:

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { NicknameForm, ProfileEditor } from "@/components/Fun";
 import { FuturesList, type FuturesItem } from "@/components/FuturesPanel";
+import { LoanList } from "@/components/Market2";
 import { Card, DemoBadge, Empty, ErrorBox, LoginPrompt, PnL } from "@/components/ui";
 import { api, ApiError, type Account, type LedgerEntry, type MyTrade, type Order, type Position } from "@/lib/api";
 import { credits, dateTime, orderStatusLabel, reasonLabel, signed } from "@/lib/format";
@@ -20,8 +21,9 @@ type RiskInfo = { risk_level: string; status: string; events: { id: number; even
 
 export default function Portfolio() {
   const { user, ready } = useAuth();
-  const [tab, setTab] = useState<"positions" | "futures" | "orders" | "trades" | "ledger" | "account">("positions");
+  const [tab, setTab] = useState<"positions" | "futures" | "loans" | "orders" | "trades" | "ledger" | "account">("positions");
   const fut = useApi<{ items: FuturesItem[] }>(tab === "futures" ? "/api/futures" : null, 5_000);
+  const loans = useApi<React.ComponentProps<typeof LoanList>["items"]>(tab === "loans" ? "/api/lending" : null, 5_000);
   useEffect(() => { if (new URLSearchParams(window.location.search).get("tab") === "account") setTab("account"); }, []);
   const account = useApi<Account>(user ? "/api/account" : null, 15_000);
   const positions = useApi<Position[]>(user ? "/api/account/positions" : null, 15_000);
@@ -69,7 +71,7 @@ export default function Portfolio() {
       })()}
       <ErrorBox error={account.error ?? msg} />
       <div className="-mx-4 flex gap-1 overflow-x-auto px-4 pb-1" role="tablist">
-        {([["positions", "보유 종목"], ["futures", "선물"], ["orders", "주문"], ["trades", "체결 내역"], ["ledger", "원장"], ["account", "계정"]] as const).map(([k, l]) => (
+        {([["positions", "보유 종목"], ["futures", "선물"], ["loans", "대차"], ["orders", "주문"], ["trades", "체결 내역"], ["ledger", "원장"], ["account", "계정"]] as const).map(([k, l]) => (
           <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
             className={`shrink-0 rounded-full px-3.5 py-1.5 text-sm font-semibold ${tab === k ? "bg-text text-bg" : "bg-panel2 text-muted"}`}>{l}</button>
         ))}
@@ -121,6 +123,12 @@ export default function Portfolio() {
       {tab === "futures" && (
         <Card title="선물 포지션">
           {!fut.data ? <Empty>불러오는 중…</Empty> : <FuturesList items={fut.data.items} onClose={fut.reload} showTitle />}
+        </Card>
+      )}
+
+      {tab === "loans" && (
+        <Card title="대차 · 공매도">
+          {!loans.data ? <Empty>불러오는 중…</Empty> : <LoanList items={loans.data} onChange={loans.reload} showSymbol />}
         </Card>
       )}
 

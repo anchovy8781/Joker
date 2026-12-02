@@ -18,6 +18,8 @@ const TABS = [
 ];
 const MORE = [
   { href: "/season", label: "시즌 리그", icon: "trophy" },
+  { href: "/indices", label: "장르별 지수", icon: "chart" },
+  { href: "/friends", label: "친구·채팅", icon: "chat" },
   { href: "/products", label: "금융상품", icon: "coin" },
   { href: "/derivatives", label: "파생상품", icon: "layers" },
   { href: "/missions", label: "미션", icon: "target" },

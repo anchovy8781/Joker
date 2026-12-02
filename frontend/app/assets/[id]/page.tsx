@@ -15,6 +15,7 @@ import { MyOrders } from "@/components/MyOrders";
 import { InvestorFlow } from "@/components/InvestorFlow";
 import { PredictionCard } from "@/components/Fun";
 import { FuturesPanel } from "@/components/FuturesPanel";
+import { LendingPanel, OwnershipCard, TakeoverCard } from "@/components/Market2";
 import { OptionsPanel } from "@/components/OptionsPanel";
 import { ChannelGrowth } from "@/components/ChannelGrowth";
 import { PriceAlerts } from "@/components/PriceAlerts";
@@ -70,18 +71,19 @@ export default function AssetPage() {
   const book = useApi<OrderBook>(`/api/assets/${id}/orderbook`, 4_000);
   const trades = useApi<Trade[]>(`/api/assets/${id}/trades?limit=30`, 8_000);
   const metrics = useApi<MetricPoint[]>(`/api/assets/${id}/metrics?days=60`);
-  const events = useApi<Event[]>(`/api/assets/${id}/events`);
-  const updates = useApi<PriceUpdate[]>(`/api/assets/${id}/price-updates`);
+  const isAdmin = user?.role === "admin";
+  const events = useApi<Event[]>(isAdmin ? `/api/assets/${id}/events` : null);
+  const updates = useApi<PriceUpdate[]>(isAdmin ? `/api/assets/${id}/price-updates` : null);
   const account = useApi<Account>(user ? "/api/account" : null, 10_000);
   const hours = useMarketHours();
-  const [panel, setPanel] = useState<"order" | "futures" | "options" | "auto" | "alert">("order");
+  const [panel, setPanel] = useState<"order" | "futures" | "options" | "lend" | "auto" | "alert">("order");
   const [tab, setTab] = useState<"chart" | "book" | "info" | "talk">("chart");
   const [sheet, setSheet] = useState(false);  // mobile: the order panel as a bottom sheet
   const [sideReq, setSideReq] = useState<{ side: "buy" | "sell"; n: number } | undefined>();
   const positions = useApi<Position[]>(user ? "/api/account/positions" : null, 10_000);
   const orders = useApi<Order[]>(user ? `/api/orders?asset_id=${id}&limit=20` : null, 10_000);
 
-  const divs = useApi<{ yields: Record<string, number> }>(user ? "/api/dividends" : null, 120_000);
+  const divs = useApi<{ yields: Record<string, number>; declared?: Record<string, { per_share: number; ex_at: string; ex_done: boolean }> }>(user ? "/api/dividends" : null, 120_000);
   const a = asset.data;
   const dividend = a ? divs.data?.yields[String(a.id)] ?? 0 : 0;
   if (asset.error) return <ErrorBox error={asset.error} />;
@@ -192,6 +194,9 @@ export default function AssetPage() {
               <Metric label="인기도" value={a.popularity_score ? `${a.popularity_score} / 50 ${popularityLabel(a.popularity_score)}` : "—"} />
               <Metric label="상장 주식 수" value={`${compact(a.shares_outstanding)}주`} />
               <Metric label="주간 배당" value={dividend ? `${dividend}%` : "없음"} />
+              {divs.data?.declared?.[String(a.id)] && (
+                <Metric label="배당락일" value={`${new Date(divs.data.declared[String(a.id)].ex_at).toLocaleDateString("ko-KR", { month: "numeric", day: "numeric", weekday: "short" })}${divs.data.declared[String(a.id)].ex_done ? " (지남)" : ""} · 주당 ${credits(divs.data.declared[String(a.id)].per_share)}`} />
+              )}
             </div>
             {a.channel.content_mix && <ContentMix mix={a.channel.content_mix} />}
             <Card title="투자자별 수급" right={<span className="text-xs text-muted">최근 5일</span>}>
@@ -204,7 +209,12 @@ export default function AssetPage() {
             </Card>
 
             <div className="grid gap-4 md:grid-cols-2">
-              <Card title="시장 이벤트 (검증된 데이터 기반)">
+              <OwnershipCard assetId={a.id} />
+              <TakeoverCard asset={a} />
+            </div>
+
+            {isAdmin && <div className="grid gap-4 md:grid-cols-2">
+              <Card title="시장 이벤트 (관리자 전용)">
                 {!events.data?.length ? <Empty>이벤트 없음</Empty> : (
                   <ul className="space-y-2 text-sm">
                     {events.data.slice(0, 8).map((e) => (
@@ -233,7 +243,7 @@ export default function AssetPage() {
                   </table>
                 )}
               </Card>
-            </div>
+            </div>}
           </div>
         </div>
 
@@ -246,10 +256,12 @@ export default function AssetPage() {
               <button onClick={() => setPanel("order")} className={`rounded-full px-2 py-0.5 ${panel === "order" ? "bg-panel2" : "text-muted"}`}>주문</button>
               <button onClick={() => setPanel("futures")} className={`rounded-full px-2 py-0.5 ${panel === "futures" ? "bg-panel2" : "text-muted"}`}>선물</button>
               <button onClick={() => setPanel("options")} className={`rounded-full px-2 py-0.5 ${panel === "options" ? "bg-panel2" : "text-muted"}`}>옵션</button>
+              <button onClick={() => setPanel("lend")} className={`rounded-full px-2 py-0.5 ${panel === "lend" ? "bg-panel2" : "text-muted"}`}>공매도</button>
               <button onClick={() => setPanel("auto")} className={`rounded-full px-2 py-0.5 ${panel === "auto" ? "bg-panel2" : "text-muted"}`}>자동</button>
               <button onClick={() => setPanel("alert")} className={`rounded-full px-2 py-0.5 ${panel === "alert" ? "bg-panel2" : "text-muted"}`}>알림</button>
             </div>}>
             {panel === "options" ? <OptionsPanel asset={a} loggedIn={!!user} />
+              : panel === "lend" ? <LendingPanel asset={a} loggedIn={!!user} />
               : panel === "futures" ? <FuturesPanel asset={a} availableCash={account.data?.available_cash ?? null} loggedIn={!!user} />
               : panel === "alert" ? (user ? <PriceAlerts assetId={a.id} current={a.current_price} /> : <p className="text-sm text-muted">로그인 후 이용하세요.</p>)
               : panel === "auto" ? (user ? <AutoOrderPanel asset={a} /> : <p className="text-sm text-muted">로그인 후 이용하세요.</p>) : <>

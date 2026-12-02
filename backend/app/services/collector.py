@@ -72,6 +72,33 @@ def detect_events(db: Session, channel: Channel, asset: MarketAsset, day: date, 
     return created
 
 
+COMEBACK_GAP_DAYS = 365
+COMEBACK_TTL_DAYS = 14
+
+
+def detect_comeback(db: Session, channel: Channel, asset: MarketAsset, now: datetime) -> bool:
+    """복귀 프리미엄: a channel that was quiet for a year or more (the gap between its newest upload
+    and the one before) and has just come back gets the strongest positive event for two weeks."""
+    mix = channel.content_mix or {}
+    gap, latest = mix.get("gap_days"), mix.get("latest_at")
+    if not gap or gap < COMEBACK_GAP_DAYS or not latest:
+        return False
+    try:
+        at = datetime.fromisoformat(str(latest).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if (now - at).days > 7:  # only a fresh return
+        return False
+    added = _add_event(db, asset.id, "comeback", 0.9, channel.data_source, now, COMEBACK_TTL_DAYS,
+                       f"comeback:{asset.id}:{at.date().isoformat()}", {"gap_days": gap, "latest_at": latest})
+    if added:
+        from app.services.notify import notify_holders
+
+        notify_holders(db, asset.id, "comeback", f"{asset.symbol} 복귀 프리미엄",
+                       f"{gap // 365}년 넘게 쉬던 채널이 돌아왔어요! 복귀 프리미엄이 붙어요.", f"/assets/{asset.id}")
+    return added
+
+
 def detect_new_video(db: Session, channel: Channel, asset: MarketAsset, day: date, now: datetime) -> bool:
     """A higher public video count than the previous collection day means a new upload.
     That opens the surcharge-fee window for the asset."""
@@ -185,6 +212,8 @@ def collect_all(db: Session, now: datetime | None = None,
             result["events"] += len(detect_events(db, ch, asset, day, now, trending))
             if detect_new_video(db, ch, asset, day, now):
                 result.setdefault("new_videos", []).append(asset.symbol)
+            if detect_comeback(db, ch, asset, now):
+                result.setdefault("comebacks", []).append(asset.symbol)
 
     result["popularity"] = popularity.recompute_all(db, now)
     write_audit(db, "data.collect", metadata={k: v for k, v in result.items()})

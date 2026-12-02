@@ -6,7 +6,7 @@ then, and only players who traded during the season can win. When the season end
 (credits, as mission_reward ledger entries) and the result is kept.
 
 배당: once a week every stock whose channel is popular enough pays its holders a dividend per share —
-0.1% of the price at popularity 20+, 0.2% at 30+, 0.3% at 40+ — as 'dividend' ledger entries funded by the
+0.1% of the price at popularity 20+ rising to 1% at 50 (the top of the scale) (bigger channels pay more), recorded at the Saturday ex-dividend date — as 'dividend' ledger entries funded by the
 system. Bots and the market maker do not collect it.
 """
 
@@ -25,7 +25,7 @@ from app.services.notify import notify
 
 KST = ZoneInfo("Asia/Seoul")
 REWARDS = [300_000, 200_000, 100_000] + [30_000] * 7  # ranks 1..10
-YIELD_TIERS = ((40, 30), (30, 20), (20, 10))  # (popularity at least, yield in bps per week)
+YIELD_TIERS = ((50, 100), (45, 60), (40, 40), (35, 30), (30, 20), (25, 15), (20, 10))  # (popularity at least, bps per week): bigger channels pay more
 
 
 def season_key(now: datetime) -> str:
@@ -138,7 +138,7 @@ def view(db: Session, user: User | None) -> dict:
             "last_winners": [{"season": s, "rank": k, "return_pct": b / 100, "reward": w, "name": n} for s, k, b, w, n in last]}
 
 
-# ---------------------------------------------------------------- 배당
+# ---------------------------------------------------------------- 배당 / 배당락
 def dividend_bps(asset: MarketAsset) -> int:
     for pop, bps in YIELD_TIERS:
         if (asset.popularity_score or 0) >= pop:
@@ -146,38 +146,124 @@ def dividend_bps(asset: MarketAsset) -> int:
     return 0
 
 
-def pay_dividends(db: Session, now: datetime | None = None) -> int:
-    """This week's dividend for every stock, paid once (the ledger reference makes a rerun a no-op)."""
+def ex_date(now: datetime) -> datetime:
+    """배당락일: Saturday 00:00 KST of the week. Whoever holds the stock at that moment is paid on Sunday
+    evening; buying after it earns nothing this week, and the price drops by the dividend."""
+    start, _ = season_span(now)
+    return start + timedelta(days=5)
+
+
+def declare(db: Session, now: datetime | None = None) -> int:
+    """Every stock with a dividend declares this week's amount (once)."""
     now = now or utcnow()
-    week = season_key(now)
-    paid = 0
-    rows = db.execute(select(MarketAsset, Channel).join(Channel, Channel.id == MarketAsset.channel_id).where(
-        Channel.listing_status == "listed", MarketAsset.trading_status == "active")).all()
-    for a, c in rows:
+    week, ex_at = season_key(now), ex_date(now)
+    n = 0
+    rows = db.execute(select(MarketAsset).join(Channel, Channel.id == MarketAsset.channel_id).where(
+        Channel.listing_status == "listed", MarketAsset.trading_status == "active")).scalars().all()
+    for a in rows:
         bps = dividend_bps(a)
         if not bps:
             continue
-        per_share = a.current_price * bps / 10_000
-        for pos in db.execute(select(Position).join(User, User.id == Position.user_id).where(
-                Position.asset_id == a.id, Position.quantity > 0, User.role == "user", User.status != "suspended")).scalars().all():
-            amount = int(pos.quantity * per_share)
-            ref = f"{week}:{a.id}:{pos.user_id}"
+        per_share = max(1, int(a.current_price * bps / 10_000))
+        n += db.execute(text("INSERT INTO dividend_declarations (week, asset_id, per_share, bps, ex_at) "
+                             "VALUES (:w, :a, :p, :b, :x) ON CONFLICT DO NOTHING"),
+                        {"w": week, "a": a.id, "p": per_share, "b": bps, "x": ex_at}).rowcount
+    return n
+
+
+def _apply_ex(db: Session, week: str, asset_id: int, per_share: int) -> bool:
+    """Snapshot the holders and take the dividend off the price. False when it has to wait (call auction)."""
+    from app.services import krx
+    from app.services.orders import lock_asset
+
+    a = lock_asset(db, asset_id)
+    if a.vi_until is not None:
+        return False
+    db.execute(text("INSERT INTO dividend_snapshots (week, asset_id, user_id, quantity) "
+                    "SELECT :w, p.asset_id, p.user_id, p.quantity FROM positions p JOIN users u ON u.id = p.user_id "
+                    "WHERE p.asset_id = :a AND p.quantity > 0 AND u.role = 'user' AND u.status <> 'suspended' "
+                    "ON CONFLICT DO NOTHING"), {"w": week, "a": asset_id})
+    new = krx.floor_tick(max(1, a.current_price - per_share))
+    drop = a.current_price - new
+    if drop > 0 and new >= 1:
+        a.current_price = new
+        a.reference_price = max(1, a.reference_price - drop)
+        a.previous_price = max(1, a.previous_price - drop)
+        # open futures / swaps keep their profit and loss: their entry prices drop with the stock
+        db.execute(text("UPDATE futures_positions SET entry_price = GREATEST(1, entry_price - :d) "
+                        "WHERE asset_id = :a AND status = 'open'"), {"d": drop, "a": asset_id})
+        db.execute(text("UPDATE swap_positions SET receive_entry = GREATEST(1, receive_entry - :d) "
+                        "WHERE receive_asset_id = :a AND status = 'open'"), {"d": drop, "a": asset_id})
+        db.execute(text("UPDATE swap_positions SET pay_entry = GREATEST(1, pay_entry - :d) "
+                        "WHERE pay_asset_id = :a AND status = 'open'"), {"d": drop, "a": asset_id})
+        a.version += 1
+    return True
+
+
+def apply_ex_dividends(db: Session, now: datetime | None = None, force: bool = False) -> int:
+    from app.services.listing import requote_market_maker
+
+    now = now or utcnow()
+    rows = db.execute(text("SELECT week, asset_id, per_share FROM dividend_declarations "
+                           "WHERE NOT ex_done AND (ex_at <= :n OR :f)"), {"n": now, "f": force}).all()
+    done = []
+    for week, aid, per in rows:
+        if _apply_ex(db, week, aid, per):
+            db.execute(text("UPDATE dividend_declarations SET ex_done = true WHERE week = :w AND asset_id = :a"),
+                       {"w": week, "a": aid})
+            done.append(aid)
+    db.commit()
+    for aid in done:  # the ladder follows the new price
+        try:
+            requote_market_maker(db, aid)
+            db.commit()
+        except Exception:
+            db.rollback()
+    return len(done)
+
+
+def pay_dividends(db: Session, now: datetime | None = None) -> int:
+    """Pay every declared dividend to the holders recorded at the ex-date (a rerun is a no-op: the
+    ledger reference is unique per week, stock and holder). Declares and records the ex-date first
+    when that has not happened yet."""
+    now = now or utcnow()
+    declare(db, now)
+    apply_ex_dividends(db, now, force=True)
+    paid = 0
+    for week, aid, per, bps in db.execute(text(
+            "SELECT week, asset_id, per_share, bps FROM dividend_declarations WHERE ex_done AND NOT paid "
+            "AND week = :w"), {"w": season_key(now)}).all():
+        sym = db.get(MarketAsset, aid).symbol
+        for uid, qty in db.execute(text("SELECT user_id, quantity FROM dividend_snapshots WHERE week = :w AND asset_id = :a"),
+                                   {"w": week, "a": aid}).all():
+            amount = int(qty * per)
+            ref = f"{week}:{aid}:{uid}"
             if amount <= 0 or db.execute(text("SELECT 1 FROM ledger_entries WHERE reference_type = 'dividend' AND reference_id = :r"),
                                          {"r": ref}).first():
                 continue
-            post_entry(db, lock_account(db, pos.user_id), entry_type="dividend", amount=amount, transaction_id=uuid.uuid4(),
-                       reference_type="dividend", reference_id=ref, memo=f"{a.symbol} 주간 배당 ({pos.quantity}주)")
-            notify(db, pos.user_id, "dividend", f"{a.symbol} 배당금", f"{amount:,} 크레딧 ({bps / 100:g}%)", f"/assets/{a.id}")
+            post_entry(db, lock_account(db, uid), entry_type="dividend", amount=amount, transaction_id=uuid.uuid4(),
+                       reference_type="dividend", reference_id=ref, memo=f"{sym} 주간 배당 ({qty}주)")
+            notify(db, uid, "dividend", f"{sym} 배당금", f"{amount:,} 크레딧 ({bps / 100:g}%)", f"/assets/{aid}")
             paid += 1
+        db.execute(text("UPDATE dividend_declarations SET paid = true WHERE week = :w AND asset_id = :a"), {"w": week, "a": aid})
     return paid
 
 
 def tick(db: Session, now: datetime | None = None) -> dict:
-    """Run from the simulator every few minutes: snapshots, finished seasons, and (on Sundays after
-    21:00 KST, once a week) dividends."""
+    """Run from the simulator every few minutes: snapshots, finished seasons, the week's dividend
+    declarations, the ex-dividend date (Saturday) and the payment (Sunday after 21:00 KST)."""
     now = now or utcnow()
     snapped = ensure_snapshots(db, now)
     settled = settle_finished(db, now)
+    declared = declare(db, now)
+    db.commit()
+    ex = apply_ex_dividends(db, now)
     k = now.astimezone(KST)
     paid = pay_dividends(db, now) if (k.weekday() == 6 and k.hour >= 21) else 0
-    return {"snapshots": snapped, "settled": settled, "dividends": paid}
+    from app.services import lending
+
+    lending.accrue_all(db)  # daily loan fees
+    from app.services import genre
+
+    genre.update(db, now)  # 장르별 지수
+    return {"snapshots": snapped, "settled": settled, "declared": declared, "ex": ex, "dividends": paid}

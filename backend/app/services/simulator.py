@@ -83,6 +83,12 @@ def _round() -> None:
             from app.services import options, products, swaps
 
             swaps.liquidate_due(db)
+            from app.services import lending
+
+            lending.liquidate_due(db)
+            from app.services import takeover
+
+            takeover.settle_due(db)
             options.settle_due(db)
             products.ensure_derivative_products(db)
             products.tick(db)  # 원자재 prices, ETN / 커버드콜 NAVs, product bars

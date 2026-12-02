@@ -58,14 +58,21 @@ class Engagement:
     short_views: int = 0
     long_views: int = 0
     latest_kind: str | None = None  # "short" | "long": the newest upload
+    latest_at: str | None = None  # when the newest upload was published (ISO)
+    gap_days: int | None = None  # quiet days between the newest upload and the one before it
 
     def mix(self) -> dict | None:
         if not self.shorts and not self.longs:
             return None
         views = self.short_views + self.long_views
-        return {"shorts": self.shorts, "longs": self.longs, "short_views": self.short_views,
-                "long_views": self.long_views, "latest": self.latest_kind,
-                "long_view_share": round(self.long_views / views, 4) if views else None}
+        out = {"shorts": self.shorts, "longs": self.longs, "short_views": self.short_views,
+               "long_views": self.long_views, "latest": self.latest_kind,
+               "long_view_share": round(self.long_views / views, 4) if views else None}
+        if self.latest_at:  # when the newest upload came out, and how long the channel was quiet before it
+            out["latest_at"] = self.latest_at
+        if self.gap_days is not None:
+            out["gap_days"] = self.gap_days
+        return out
 
 
 SHORTS_MAX_SECONDS = 180  # YouTube Shorts can be up to 3 minutes long
@@ -160,6 +167,7 @@ class YouTubeDataAPIProvider:
         Cost: 1 unit per channel (playlistItems) + 1 unit per 50 videos (videos.list)."""
         video_owner: dict[str, str] = {}
         newest: dict[str, str] = {}  # channel -> its most recent upload (playlist order is newest first)
+        published: dict[str, list[str]] = {}
         for channel_id, playlist in playlists.items():
             data = self._get("playlistItems", {"part": "contentDetails", "playlistId": playlist,
                                                "maxResults": per_channel}, 1)
@@ -168,6 +176,9 @@ class YouTubeDataAPIProvider:
                 if vid:
                     video_owner[vid] = channel_id
                     newest.setdefault(channel_id, vid)
+                    at = (it.get("contentDetails") or {}).get("videoPublishedAt")
+                    if at:
+                        published.setdefault(channel_id, []).append(at)
         totals = {c: {"videos": 0, "views": 0, "likes": None, "comments": None, "shorts": 0, "longs": 0,
                       "short_views": 0, "long_views": 0, "latest_kind": None} for c in playlists}
         ids = list(video_owner)
@@ -190,6 +201,17 @@ class YouTubeDataAPIProvider:
                     t["likes"] = (t["likes"] or 0) + int(st["likeCount"])
                 if "commentCount" in st:
                     t["comments"] = (t["comments"] or 0) + int(st["commentCount"])
+        for c, t in totals.items():
+            dates = sorted((d for d in published.get(c, [])), reverse=True)  # ISO strings sort by time
+            if dates:
+                t["latest_at"] = dates[0]
+                if len(dates) > 1:
+                    try:
+                        a = datetime.fromisoformat(dates[0].replace("Z", "+00:00"))
+                        b = datetime.fromisoformat(dates[1].replace("Z", "+00:00"))
+                        t["gap_days"] = max(0, (a - b).days)
+                    except ValueError:
+                        pass
         return {c: Engagement(**t) for c, t in totals.items() if t["videos"] > 0}
 
     def resolve_handle(self, handle: str) -> str | None:

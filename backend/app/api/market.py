@@ -28,7 +28,7 @@ from app.models import (
     User,
 )
 from app.schemas import AssetOut, BarOut, BookLevel, LeaderboardRow, MetricPoint, OrderBookOut, TradeOut
-from app.security import utcnow
+from app.security import require_admin, utcnow
 
 router = APIRouter(prefix="/api", tags=["market"])
 
@@ -326,7 +326,7 @@ def metrics(asset_id: int, days: int = Query(default=60, ge=1, le=365), db: Sess
 
 
 @router.get("/assets/{asset_id}/events")
-def events(asset_id: int, db: Session = Depends(get_db)):
+def events(asset_id: int, db: Session = Depends(get_db), admin=Depends(require_admin)):
     _get_asset(db, asset_id)
     rows = db.execute(
         select(MarketEvent).where(MarketEvent.asset_id == asset_id)
@@ -339,7 +339,7 @@ def events(asset_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/assets/{asset_id}/price-updates")
-def price_updates(asset_id: int, db: Session = Depends(get_db)):
+def price_updates(asset_id: int, db: Session = Depends(get_db), admin=Depends(require_admin)):
     """Transparent pricing: every daily update with its inputs and formula version."""
     _get_asset(db, asset_id)
     rows = db.execute(

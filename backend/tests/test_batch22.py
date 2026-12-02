@@ -46,7 +46,7 @@ def test_season_ranks_traders_by_return_and_pays_the_winners(make_user, db, asse
 def test_weekly_dividend_pays_holders_of_popular_stocks_once(make_user, db):
     popular = list_demo_asset(db, symbol="DDIV", price=10_000, shares=100_000)
     plain = list_demo_asset(db, symbol="DNOD", price=10_000, shares=100_000)
-    db.get(MarketAsset, popular).popularity_score = 35  # 0.2% a week
+    db.get(MarketAsset, popular).popularity_score = 30  # 0.2% a week
     db.get(MarketAsset, plain).popularity_score = 10  # no dividend
     u = make_user()
     uid = _uid(db, u)

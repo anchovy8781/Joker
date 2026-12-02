@@ -482,6 +482,8 @@ def _execute(
     assert buyer_pos is not None
     total_cost = buyer_pos.average_cost * buyer_pos.quantity + notional + buyer_fee
     buyer_pos.quantity += qty
+    if buyer_pos.quantity > asset.shares_outstanding:  # nobody can ever hold more than exist
+        raise AppError(409, "SHARE_OVERFLOW", "발행된 주식 수보다 많이 보유할 수 없어요")
     buyer_pos.average_cost = (total_cost / buyer_pos.quantity).quantize(Decimal("0.000001"))
     buyer_pos.updated_at = now
 

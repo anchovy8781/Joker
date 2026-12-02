@@ -283,6 +283,9 @@ def delist(db: Session, asset_id: int, reason: str, actor_id: int, request_id: s
     derivs = {"futures": futures.settle_asset(db, asset_id, price), "options": options.settle_asset(db, asset_id, price)}
     asset.current_price = price
     derivs["swaps"] = swaps.settle_asset(db, asset_id)
+    from app.services import lending
+
+    derivs["loans"] = lending.settle_asset(db, asset_id, price)
     autos = db.execute(select(AutoOrder).where(AutoOrder.asset_id == asset_id, AutoOrder.status == "active")).scalars().all()
     for a in autos:
         a.status = "canceled"
