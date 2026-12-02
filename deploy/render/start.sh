@@ -12,7 +12,9 @@ db_setup() {
     timeout 90 python -m app.cli bootstrap   # first admin / demo stocks from env (Render free has no shell)
 }
 # Then archive old bot trades and give the space back (the free database holds 500 MB).
-maintenance() { timeout 1500 python -m app.cli maintenance || echo "maintenance did not finish" >&2; }
+# (after a delay: a second Python process while the API and the web server are starting is exactly
+# when the 512 MB instance runs out of memory and restarts)
+maintenance() { sleep 240; timeout 1500 python -m app.cli maintenance || echo "maintenance did not finish" >&2; }
 if db_setup; then
   maintenance &
 else
@@ -32,7 +34,8 @@ for _ in $(seq 1 90); do
   sleep 1
 done
 cd /app/web
-PORT="${PORT:-10000}" HOSTNAME=0.0.0.0 KEEP_ALIVE_TIMEOUT=120000 node server.js &
+# Node is capped well below the instance's 512 MB so a leak restarts Node's garbage collector, not the container
+PORT="${PORT:-10000}" HOSTNAME=0.0.0.0 KEEP_ALIVE_TIMEOUT=120000 NODE_OPTIONS="--max-old-space-size=160" node server.js &
 WEB=$!
 
 # Optional: publish this service's address for the app's auto-connect (needs YTX_GITHUB_TOKEN).

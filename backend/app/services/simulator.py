@@ -23,6 +23,7 @@ _stop = threading.Event()
 _last_persona_round = float("-inf")  # the first round runs right away (monotonic time can be small after a boot)
 _last_retention = time.monotonic()  # first pass a while after start (startup runs its own rescue)
 _last_predictions = float("-inf")
+_load = 0.0  # 0 (idle) .. 1 (ticks taking 10s+): the simulator does less when the instance is struggling
 _last_products = float("-inf")
 _last_futures = float("-inf")
 
@@ -56,7 +57,7 @@ def _round() -> None:
         from app.services import krx
 
         krx.settle_due(db, utcnow())  # VI call auctions end on time even with the bots off
-        if time.monotonic() - _last_predictions >= 30:  # judge due 주가 예측 (services/fun.py)
+        if time.monotonic() - _last_predictions >= (30 if _load < 0.6 else 90):  # judge due 주가 예측 (services/fun.py)
             _last_predictions = time.monotonic()
             from app.services import fun
 
@@ -65,7 +66,14 @@ def _round() -> None:
             from app.services.listing import clear_ipo_walls
 
             clear_ipo_walls(db)
-        if time.monotonic() - _last_futures >= 10:  # 선물 강제청산 (services/futures.py)
+            from app.services import market_hours
+            from app.services.listing import heal_books
+
+            if market_hours.is_open(utcnow()):
+                healed = heal_books(db)  # a stock whose book lost a side gets its quotes back
+                if healed:
+                    log.info("requoted %d stocks with an empty side", healed)
+        if time.monotonic() - _last_futures >= (10 if _load < 0.6 else 30):  # 선물 강제청산 (services/futures.py)
             _last_futures = time.monotonic()
             from app.services import futures
 
@@ -83,7 +91,7 @@ def _round() -> None:
 
             products.ensure_products(db)
             db.commit()
-        if time.monotonic() - _last_retention >= 900:  # keep the free database small (retention.py)
+        if time.monotonic() - _last_retention >= 900 and _load < 0.6:  # keep the free database small (retention.py)
             _last_retention = time.monotonic()
             from app.services import retention
 
@@ -94,7 +102,9 @@ def _round() -> None:
             _last_persona_round = time.monotonic()
             out = bots.run_round(db, commit_each=True)
         else:
-            out = bots.tape_tick(db, fastpath.watched_assets())
+            # while ticks run slow, shrink the time one tick may spend (the web server comes first)
+            out = bots.tape_tick(db, fastpath.watched_assets(),
+                                 budget=max(0.5, get_settings().bot_tape_budget_seconds * (1 - 0.8 * _load)))
         db.commit()
         stats["ticks"] = [t for t in stats["ticks"] if time.time() - t[0] <= 120] + [
             (time.time(), time.monotonic() - started, int(out.get("orders", 0)))]
@@ -124,6 +134,8 @@ def _loop() -> None:
                     _round()
                     took = time.monotonic() - started
                     cpu_used = time.thread_time() - cpu
+                    global _load
+                    _load = 0.6 * _load + 0.4 * min(1.0, took / 10)  # smoothed: one slow tick is not a trend
                     interval = get_settings().bot_interval_seconds
                     # Next tick ~interval ±1s after the previous one started (3-5s by default).
                     # Free instances get a small slice of one CPU (0.1): rest at least 15x the

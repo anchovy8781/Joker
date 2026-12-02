@@ -47,7 +47,7 @@ class Settings(BaseSettings):
     new_video_surcharge_hours: int = 48
     celebrity_surcharge_days: int = 30
     min_price: int = 100
-    max_order_quantity: int = 100_000
+    system_order_slice: int = 100_000  # shares per order the market maker and bots place (players have no cap)
 
     # Order engine
     # Market orders may walk at most 5% from the last traded price (inside the daily band).

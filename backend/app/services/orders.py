@@ -104,8 +104,10 @@ def _validate_shape(req: OrderRequest) -> None:
         raise AppError(422, "INVALID_SIDE", "매수 또는 매도를 골라 주세요")
     if req.order_type not in ("market", "limit"):
         raise AppError(422, "INVALID_ORDER_TYPE", "order_type must be market or limit")
-    if not (0 < req.quantity <= s.max_order_quantity):
-        raise AppError(422, "INVALID_QUANTITY", f"수량은 1~{s.max_order_quantity:,}주예요")
+    # no maximum order quantity for players: what limits an order is cash or shares, the 0.5%-of-market-cap
+    # guard (market_guards) and the price band; the bound here only keeps price x quantity inside 64 bits
+    if not (0 < req.quantity <= 10**12):
+        raise AppError(422, "INVALID_QUANTITY", "수량을 확인해 주세요")
     if req.order_type == "limit":
         if req.limit_price is None or req.limit_price <= 0:
             raise AppError(422, "INVALID_PRICE", "지정가 주문은 가격이 필요해요")

@@ -488,7 +488,7 @@ def _order(db: Session, bot: User, asset: MarketAsset, side: str, value: float, 
         qty = min(qty, max(0, (acct.cash_balance - acct.reserved_cash) // (price * 2)))
         if qty <= 0:
             return False
-    qty = min(qty, get_settings().max_order_quantity)
+    qty = min(qty, get_settings().system_order_slice)
     if rng.random() < PASSIVE_P.get(kind, 0.3):  # passive: a limit order near the touch adds depth
         bps = rng.randint(0, 40)
         limit = krx.floor_tick(bps_down(price, bps)) if side == "buy" else krx.ceil_tick(bps_up(price, bps))
@@ -653,7 +653,7 @@ def _allocate(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], hel
     _allocated.add((bot.id, asset.id))
     price = krx.ceil_tick(max(1, asset.current_price))
     qty = _allocation_shares(kind, asset)
-    qty = min(qty, max(0, cash.get(bot.id, 0) // (price * 2)), get_settings().max_order_quantity)
+    qty = min(qty, max(0, cash.get(bot.id, 0) // (price * 2)), get_settings().system_order_slice)
     mm = get_market_maker(db)
     pos = db.get(Position, (mm.id, asset.id))
     if qty <= 0 or pos is None or pos.quantity - pos.reserved_quantity < qty:
@@ -806,7 +806,7 @@ def _ipo_topup(db: Session, asset: MarketAsset, group: list[User], cash: dict[in
     for bot in sorted(group, key=lambda b: -cash.get(b.id, 0))[:12]:
         if need <= 0:
             break
-        qty = min(need, cash.get(bot.id, 0) // (price * 2), get_settings().max_order_quantity)
+        qty = min(need, cash.get(bot.id, 0) // (price * 2), get_settings().system_order_slice)
         if qty <= 0:
             continue
         try:
@@ -863,7 +863,7 @@ def _ipo_bid(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], rng:
         # the order goes to someone whose free cash covers it, else to the deepest pocket
         able = [b for b in group if cash.get(b.id, 0) // (price * 2) >= want]
         bot = _pick(able, rng) if able else max(group, key=lambda b: cash.get(b.id, 0))
-        qty = min(want, max(0, cash.get(bot.id, 0) // (price * 2)), get_settings().max_order_quantity)
+        qty = min(want, max(0, cash.get(bot.id, 0) // (price * 2)), get_settings().system_order_slice)
         if qty <= 0:
             continue
         try:
@@ -971,7 +971,7 @@ def _tape_asset(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], r
                 acct = db.get(Account, bot.id)
                 cash[bot.id] = acct.cash_balance - acct.reserved_cash
             qty = min(max(1, int(value // price)), max(0, cash.get(bot.id, 0) // (price * 2)))
-        qty = min(qty, get_settings().max_order_quantity)
+        qty = min(qty, get_settings().system_order_slice)
         if qty <= 0:
             continue
         key = f"bot:{uuid.uuid4().hex}"
@@ -1007,7 +1007,8 @@ def _tape_asset(db: Session, asset: MarketAsset, crowd: dict[str, list[User]], r
     return orders
 
 
-def tape_tick(db: Session, hot: list[int], now: datetime | None = None, rng: random.Random | None = None) -> dict:
+def tape_tick(db: Session, hot: list[int], now: datetime | None = None, rng: random.Random | None = None,
+              budget: float | None = None) -> dict:
     """The few-second heartbeat of the market. Every listed asset keeps trading whether or
     not anyone is looking at it: each tick serves the assets someone is watching plus the
     next ones in rotation (bot_tape_rotation; by default all of them). Fills go through
@@ -1046,8 +1047,8 @@ def tape_tick(db: Session, hot: list[int], now: datetime | None = None, rng: ran
     # Watched assets always trade; the others share a time budget so a tick stays short however
     # many assets are listed — whoever does not fit continues next tick (the cursor only moves
     # past assets that actually traded).
-    deadline = time.monotonic() + get_settings().bot_tape_budget_seconds
-    for a in watched:
+    deadline = time.monotonic() + (get_settings().bot_tape_budget_seconds if budget is None else budget)
+    for a in watched[:1 if budget is not None and budget < 1.0 else 2]:
         orders += _tape_asset(db, a, crowd, rng, now, held, cash, max_orders=3)
     served = 0
     for a in turn:

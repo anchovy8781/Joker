@@ -120,3 +120,32 @@ def test_price_manipulation_is_flagged(make_user, db):
     assert risk.scan(db)["created"] >= 1
     ev = db.execute(select(RiskEvent).where(RiskEvent.event_type == "price_manipulation")).scalar_one()
     assert ev.user_id == uid and ev.severity == "high"
+
+
+def test_empty_books_are_healed_and_the_maker_is_funded_on_demand(db, sized):
+    from app.models import Order
+    from app.services.listing import heal_books
+
+    aid = list_demo_asset(db, symbol="DHEAL", price=10_000, shares=3_000_000)
+    mm = get_market_maker(db)
+    # the maker has no cash at all, and the book has been wiped
+
+    from app.services.orders import cancel_all_for_asset
+
+    cancel_all_for_asset(db, aid, mm.id, "TEST_CLEAR")
+    db.commit()
+    assert db.execute(select(Order.id).where(Order.asset_id == aid, Order.status == "open")).first() is None
+    assert heal_books(db) == 1
+    db.commit()
+    sides = {r[0] for r in db.execute(select(Order.side).where(Order.asset_id == aid, Order.user_id == mm.id,
+                                                              Order.status == "open")).all()}
+    assert sides == {"buy", "sell"}
+    assert heal_books(db) == 0  # nothing left to heal
+
+
+def test_players_have_no_maximum_order_quantity(make_user, db):
+    aid = list_demo_asset(db, symbol="DQTY", price=1_000, shares=10_000_000)
+    u = make_user()
+    # more than the old 100,000-share cap is accepted by the validation (it fails only on cash here)
+    r = u.order(aid, "buy", 250_000, price=1_000)
+    assert r.json().get("error", {}).get("code") == "INSUFFICIENT_FUNDS", r.text

@@ -198,8 +198,8 @@ def _open_ipo_auction(db: Session, asset: MarketAsset, mm: User, now) -> None:
     s = get_settings()
     offer = max(1, asset.shares_outstanding * s.ipo_offer_bps // 10_000)
     left = offer
-    while left > 0:  # one order can hold at most max_order_quantity shares
-        qty = min(left, s.max_order_quantity)
+    while left > 0:  # one system order holds at most system_order_slice shares
+        qty = min(left, s.system_order_slice)
         place_order(db, mm, OrderRequest(asset.id, "sell", "limit", qty, asset.reference_price,
                                          f"mm:ipo:{uuid.uuid4().hex}"))
         left -= qty
@@ -485,6 +485,18 @@ def requote_market_maker(db: Session, asset_id: int) -> dict:
     inventory = (pos.quantity - pos.reserved_quantity) if pos else 0
     n_assets = max(1, db.query(MarketAsset).count())
     cash_budget = account.cash_balance - account.reserved_cash
+    if s.mm_depth_bps > 0:
+        # A deep ladder needs bid cash of about 0.6% of the market cap. Top the maker up for THIS stock
+        # when it is short, instead of leaving it without bids (the shared top-up in fund_market_maker
+        # only runs when the whole account runs low, and the stocks quoted last were left empty).
+        from app.services import liquidity
+
+        need = int(liquidity.effective_cap(asset) * 6 // 1000)
+        if cash_budget < need:
+            post_entry(db, account, entry_type="system_funding", amount=need - cash_budget + 1,
+                       transaction_id=uuid.uuid4(), reference_type="mm_liquidity", reference_id=mm.id,
+                       memo=f"Market-maker bid liquidity for {asset.symbol}")
+            cash_budget = account.cash_balance - account.reserved_cash
     if s.mm_depth_bps <= 0:
         cash_budget //= n_assets  # the old fixed depth shares the budget evenly
     best_bid, best_ask = db.execute(text(
@@ -505,7 +517,7 @@ def requote_market_maker(db: Session, asset_id: int) -> dict:
         ask = max(krx.ceil_tick(bps_up(centre, offset)), krx.step(prev_ask, 1) if k else krx.ceil_tick(centre + 1))
         prev_ask = ask
         if inventory > 0 and ask <= hi:
-            qty = min(inventory, max(1, size_value // ask), s.max_order_quantity)
+            qty = min(inventory, max(1, size_value // ask), s.system_order_slice)
             inventory -= qty
             req = OrderRequest(asset_id, "sell", "limit", qty, ask, f"mm:{uuid.uuid4().hex}")
             if best_bid is not None and ask <= best_bid:
@@ -515,7 +527,7 @@ def requote_market_maker(db: Session, asset_id: int) -> dict:
         bid = min(krx.floor_tick(bps_down(centre, offset)), krx.step(prev_bid, -1) if k else krx.floor_tick(centre))
         prev_bid = bid
         if bid >= lo:
-            qty = min(max(1, size_value // bid), s.max_order_quantity)
+            qty = min(max(1, size_value // bid), s.system_order_slice)
             cost = buy_reservation(qty, bid, fee_bps)
             if cost <= cash_budget:
                 cash_budget -= cost
@@ -550,6 +562,23 @@ def clear_ipo_walls(db: Session) -> int:
     for asset_id in rows:
         lock_asset(db, asset_id)
         _bulk_cancel_mm(db, asset_id, mm.id, "IPO_UNSOLD")
+        requote_market_maker(db, asset_id)
+        db.commit()
+    return len(rows)
+
+
+def heal_books(db: Session) -> int:
+    """Requote every stock whose book has lost one side of the market maker's quotes (no bids or no
+    asks, for whatever reason: a failed requote, a restart, a ladder eaten by a burst of orders).
+    Runs from the simulator every 30 seconds while the market is open."""
+    rows = db.execute(text(
+        "SELECT a.id FROM market_assets a JOIN channels c ON c.id = a.channel_id "
+        "WHERE c.listing_status = 'listed' AND a.trading_status = 'active' AND a.vi_until IS NULL AND ("
+        "  NOT EXISTS (SELECT 1 FROM orders o WHERE o.asset_id = a.id AND o.side = 'buy' "
+        "              AND o.status IN ('open', 'partially_filled')) "
+        "  OR NOT EXISTS (SELECT 1 FROM orders o WHERE o.asset_id = a.id AND o.side = 'sell' "
+        "              AND o.status IN ('open', 'partially_filled'))) ORDER BY a.id LIMIT 5")).scalars().all()
+    for asset_id in rows:
         requote_market_maker(db, asset_id)
         db.commit()
     return len(rows)
